@@ -360,6 +360,20 @@ function buildScene(options, frame) {
   }
   scene.constellations = constellations;
 
+  // Toutes les étoiles brillantes du catalogue, à leur vraie position, même
+  // sans tracé de constellation : Antarès dans sa nébuleuse, Véga, Altaïr…
+  const seenStars = new Set();
+  scene.catalogStars = [];
+  for (const c of Object.values(CONSTELLATIONS)) {
+    for (const st of constellationStars(c)) {
+      if (seenStars.has(st.name)) continue;
+      seenStars.add(st.name);
+      const pr = projector.project(eqVec(st.ra, st.dec));
+      if (!pr) continue;
+      scene.catalogStars.push({ ...st, x: pr.x, y: pr.y, visible: true });
+    }
+  }
+
   /* ------------------------------ Météores ------------------------------- */
   scene.meteors = buildMeteors(options, scene, rng.fork('meteors'));
 
@@ -803,12 +817,13 @@ function buildStarMap(scene, W, H) {
 function drawUnresolvedStars(buf, W, H, scene, mwMap) {
   const { options } = scene;
   const rng = makeRng(hash32(`${scene.seed}:poussiere-etoiles`));
-  const target = Math.min(1200000, Math.round(
-    (W * H / 22) * options.stars.density * Math.sqrt(options.milkyWay.intensity),
+  const target = Math.min(2000000, Math.round(
+    (W * H / 13) * options.stars.density * Math.sqrt(options.milkyWay.intensity),
   ));
   const tints = [];
-  for (let k = 0; k < 12; k++) tints.push(starColor(3600 + k * 600, options.stars.colors * 0.55));
-  const radius = 0.55 * Math.max(1, Math.min(W, H) / 1100);
+  for (let k = 0; k < 12; k++) tints.push(starColor(3400 + k * 700, options.stars.colors * 0.85));
+  // Étoiles faibles fines : une pose réelle les rend sur 1 à 2 pixels.
+  const radius = 0.45 * Math.max(1, Math.min(W, H) / 1300);
   const horizon = options.landscape.horizon;
   const bright = options.stars.brightness;
   const floor = 0.06 + 0.03 * Math.max(0, options.stars.limitingMagnitude - 5);
@@ -824,7 +839,7 @@ function drawUnresolvedStars(buf, W, H, scene, mwMap) {
     const v = rng.next();
     // Distribution très asymétrique : beaucoup de points à peine visibles,
     // quelques-uns qui ressortent, comme les magnitudes réelles.
-    const amp = (0.012 + 0.05 * v * v + 0.28 * Math.pow(v, 8)) * bright
+    const amp = (0.006 + 0.04 * v * v * v + 0.3 * Math.pow(v, 12)) * bright
       * horizonExtinction(py, H, horizon, tints[0]).factor;
     addGlow(buf, W, H, px, py, radius, tints[Math.floor(rng.next() * tints.length)], amp);
   }
@@ -836,7 +851,9 @@ function drawStars(buf, W, H, scene) {
   const area = W * H;
   const limit = options.stars.limitingMagnitude;
   const density = options.stars.density;
-  const starScale = Math.min(1.05, Math.pow(Math.max(0.25, area / (1600 * 900)), 0.1));
+  // La tache d’une étoile grandit avec la définition : en 4K, une étoile
+  // brillante couvre bien plus de pixels qu’en HD pour le même angle.
+  const starScale = Math.pow(Math.max(0.5, Math.min(W, H) / 900), 0.65);
 
   // Densité d’étoiles : on garde une couverture riche en 4K, mais les
   // étoiles restent fines (petit rayon) et la concentration galactique est
@@ -910,7 +927,7 @@ function drawStars(buf, W, H, scene) {
   if (mwMap) drawUnresolvedStars(buf, W, H, scene, mwMap);
 
   // Étoiles des constellations : positions et magnitudes réelles.
-  for (const c of scene.constellations) {
+  for (const c of [{ stars: scene.catalogStars }]) {
     for (const s of c.stars) {
       if (!s.visible || s.x === null) continue;
       const px = s.x * W;

@@ -505,7 +505,7 @@ const PRESETS = {
         align: 'diagonale',
         angle: -28,
         offsetY: -0.02,
-        nebula: 0.32,
+        nebula: 0.7,
       },
       camera: { target: 'voie-lactee', fov: 70, roll: -2, projection: 'gnomonique' },
       constellations: { lines: 0.12, labels: 0, starLabels: 0 },

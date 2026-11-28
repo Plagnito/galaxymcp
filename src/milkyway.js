@@ -47,6 +47,17 @@ const STAR_CLOUDS = [
   [-28, -1.0, 8, 3.2, 0.22], // Règle
 ];
 
+// Région de Rho Ophiuchi, au-dessus du cœur : la plus colorée du ciel.
+// Nébuleuse de réflexion bleue autour de rho Oph, lueur jaune-orangé
+// d’Antarès, et IC 4592 (bleue) un peu plus haut. Longitude, latitude,
+// rayon (degrés), amplitude, couleur linéaire.
+const REFLECTION = [
+  [-6.4, 17.0, 1.3, 0.9, [0.25, 0.45, 1.0]], // rho Ophiuchi (IC 4604)
+  [-8.4, 15.1, 1.7, 1.0, [1.0, 0.62, 0.22]], // halo d’Antarès (IC 4606)
+  [-0.8, 22.2, 2.2, 0.45, [0.3, 0.5, 1.0]], // IC 4592
+  [-7.4, 20.2, 1.0, 0.35, [0.95, 0.35, 0.45]], // émission rouge de sigma Sco
+];
+
 // Nébuleuses en émission : longitude, latitude, rayon (degrés), amplitude.
 const NEBULAE = [
   [6.0, -1.2, 0.8, 1.0], // Lagune (M8)
@@ -167,7 +178,9 @@ function createMilkyWay(options, seed) {
       + 0.15 * Math.exp(-0.5 * (l / 14) * (l / 14));
     // Vue de loin, la poussière du centre galactique reste une couche fine :
     // elle ne s’épaissit pas comme le bulbe, qui la déborde de part et d’autre.
-    const hd = widthK * (1.5 + 0.7 * lc) * (1 + 0.25 * q2);
+    // Vers le centre, la bande sombre se resserre (1 à 2° de large) et laisse
+    // le bulbe briller de part et d’autre, Lagune comprise.
+    const hd = widthK * (1.55 - 0.75 * Math.exp(-0.5 * (l / 9) * (l / 9))) * (1 + 0.25 * q2);
     const dz = Math.exp(-0.5 * Math.pow((bp - hd * 0.6 * q1) / hd, 2));
     const tauPlane = dz * dustL
       * (1.3 * smoothstep(-0.3, 0.4, turb) + 0.8 * fil * fil * fil);
@@ -182,12 +195,12 @@ function createMilkyWay(options, seed) {
       + 0.6 * gauss2(l, b, -1, 10, 3, 6);
     if (oph > 0.02) {
       const o = ridgedS(nO, X, Y, Z, 11, 3, 0.55);
-      tauOph = oph * (0.08 + 1.9 * smoothstep(0.6, 0.9, o));
+      tauOph = oph * (0.12 + 1.15 * smoothstep(0.5, 0.92, o));
     }
 
     // Grain fin de la poussière : bords effilochés plutôt que taches lisses.
-    const fine = fbmS(nF, X, Y, Z, 90, 2, 0.6);
-    const tau = dustK * (1.0 * tauPlane + 0.95 * rift + 0.85 * tauOph) * (1 + 0.2 * lc)
+    const fine = fbmS(nF, X, Y, Z, 90, 3, 0.62);
+    const tau = dustK * (1.0 * tauPlane + 0.95 * rift + 0.85 * tauOph) * (1 + 0.1 * lc)
       * Math.max(0, 1 + 0.9 * fine);
     const er = Math.exp(-tau * 0.78);
     const eg = Math.exp(-tau);
@@ -214,10 +227,28 @@ function createMilkyWay(options, seed) {
       em = (em * (0.55 + 0.45 * fbmS(nH, X, Y, Z, 40, 2)) + diffuse) * nebK;
       em *= Math.exp(-tau * 0.45);
     }
+    let rr = 0;
+    let rg = 0;
+    let rb = 0;
+    if (nebK > 0) {
+      for (let i = 0; i < REFLECTION.length; i++) {
+        const n = REFLECTION[i];
+        const dl = wrap(l - n[0]);
+        const db = b - n[1];
+        if (Math.abs(dl) > n[2] * 4 || Math.abs(db) > n[2] * 4) continue;
+        const d2 = (dl * dl + db * db) / (n[2] * n[2]);
+        const a = n[3] * Math.exp(-0.5 * d2) * (0.6 + 0.4 * fbmS(nH, X, Y, Z, 60, 2)) * nebK;
+        rr += n[4][0] * a;
+        rg += n[4][1] * a;
+        rb += n[4][2] * a;
+      }
+    }
 
-    out[0] = K * (cr * starlight * er + cool[0] * halo + ha[0] * em * 0.6);
-    out[1] = K * (cg * starlight * eg + cool[1] * halo + ha[1] * em * 0.6);
-    out[2] = K * (cb * starlight * eb + cool[2] * halo + ha[2] * em * 0.6);
+    // Les nébuleuses sont assez lumineuses pour être vues sur une pose
+    // longue : la Lagune rose et le complexe de Rho Ophiuchi en couleurs.
+    out[0] = K * (cr * starlight * er + cool[0] * halo + ha[0] * em * 1.8 + rr * 1.3);
+    out[1] = K * (cg * starlight * eg + cool[1] * halo + ha[1] * em * 1.8 + rg * 1.3);
+    out[2] = K * (cb * starlight * eb + cool[2] * halo + ha[2] * em * 1.8 + rb * 1.3);
     out[3] = starlight * eg + halo * 0.4;
     if (out.length > 4) {
       out[4] = tauPlane;
