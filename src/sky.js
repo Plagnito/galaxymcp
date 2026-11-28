@@ -20,6 +20,7 @@ const {
 } = require('./color');
 const { createNoise2D, createNoise3D, fbm, ridged, smoothstep: noiseSmooth } = require('./noise');
 const { makeRng, hash32 } = require('./rng');
+const { createMilkyWay } = require('./milkyway');
 const {
   CONSTELLATIONS, constellationStars, constellationCenter, getConstellation,
   selectConstellations,
@@ -535,18 +536,10 @@ function preparePalette(name) {
 function renderBackground(scene, bw, bh) {
   const { options } = scene;
   const palette = preparePalette(options.palette);
-  const mwPal = MILKY_WAY_PALETTES[options.milkyWay.palette] || MILKY_WAY_PALETTES.naturelle;
-  const mwCool = hexToLinear(mwPal.cool);
-  const mwCore = hexToLinear(mwPal.core);
-  const mwHa = hexToLinear(mwPal.ha);
-  const nebulaColors = (NEBULA_PALETTES[options.milkyWay.palette]
-    || NEBULA_PALETTES.emission).colors.map(hexToLinear);
-
-  const nA = createNoise3D(hash32(`${scene.seed}:mw-a`));
-  const nB = createNoise3D(hash32(`${scene.seed}:mw-b`));
-  const nC = createNoise3D(hash32(`${scene.seed}:mw-c`));
-  const nD = createNoise3D(hash32(`${scene.seed}:mw-d`));
-  const nE = createNoise3D(hash32(`${scene.seed}:mw-e`));
+  const mwSample = options.milkyWay.enabled && options.milkyWay.intensity > 0
+    ? createMilkyWay(options, scene.seed) : null;
+  const mwOut = new Float64Array(4);
+  scene.milkyWaySample = mwSample;
   const nCloud = createNoise2D(hash32(`${scene.seed}:clouds`));
   const nAurora = createNoise2D(hash32(`${scene.seed}:aurora`));
   const rngSky = makeRng(hash32(`${scene.seed}:photon-noise`));
@@ -575,10 +568,6 @@ function renderBackground(scene, bw, bh) {
       const gx = dot(d, GAL_X);
       const gy = dot(d, GAL_Y);
       const gz = dot(d, GAL_Z);
-      const b = Math.asin(Math.max(-1, Math.min(1, gz)));
-      const l = Math.atan2(gy, gx);
-      const bDeg = b * RAD;
-      const lDeg = l * RAD;
       let mwLight = 0;
 
       // Dégradé de ciel.
@@ -617,102 +606,13 @@ function renderBackground(scene, bw, bh) {
         bl += airglowColor[2] * ag * 0.35;
       }
 
-      // Voie lactée.
-      if (options.milkyWay.enabled && options.milkyWay.intensity > 0) {
-        const cl = Math.cos(l);
-        const sl = Math.sin(l);
-        // Bord irrégulier et largeur variable : la bande n’est ni un ruban
-        // gaussien ni un rectangle, elle se resserre et s’élargit suivant
-        // la direction de visée.
-        const warpNoise = fbm3(nB, cl * 2.2 + 4.1, sl * 2.2, b * 5, 3);
-        const warpFine = fbm3(nC, cl * 5.7 - 1.6, sl * 5.7 + 2.4, b * 11, 3);
-        const warp = 0.5 * Math.sin(l * 2 + 0.4) + 0.28 * Math.sin(l * 3 - 1.1)
-          + 1.05 * warpNoise + 0.22 * warpFine;
-        const db = bDeg - warp;
-        const coreDist = Math.hypot(lDeg * Math.cos(b), bDeg);
-        const core = Math.exp(-Math.pow(coreDist / 17, 2));
-        const widthNoise = fbm3(nB, cl * 3.3 - 2.7, sl * 3.3 + 1.4, b * 7, 3);
-        const widthPatch = fbm3(nD, cl * 5.1 + 8.3, sl * 5.1 - 1.9, b * 12, 3);
-        const width = options.milkyWay.width * (
-          0.56 + 0.52 * core + 0.19 * widthNoise + 0.16 * Math.max(0, widthPatch)
-        );
-        const band = Math.exp(-0.5 * Math.pow(db / width, 2));
-        const outer = Math.exp(-0.5 * Math.pow(db / (width * 2.8), 2));
-        const lBright = 0.26 + 0.74 * Math.pow(0.5 + 0.5 * Math.cos(l), 1.1);
-
-        // Nuages d’étoiles : grande structure, courants alignés et grain.
-        const s1 = fbm3(nA, cl * 1.7, sl * 1.7, b * 4.2, 4);
-        const s2 = fbm3(nB, cl * 5.4, sl * 5.4, b * 15, 3);
-        const s3 = fbm3(nE, cl * 13, sl * 13, b * 30, 2);
-        const streams = ridged3(nD, cl * 3.9 + 2.3, sl * 3.9, b * 10, 3, 2.15, 0.52);
-        const broad = (0.5 + 0.5 * s1) * (0.78 + 0.27 * s2)
-          * (0.74 + 0.3 * s3) * (0.78 + 0.32 * streams);
-
-        // Filaments fins : c’est ce qui distingue une photo d’un dégradé.
-        const micro = milkyWayDetail(nE, db / Math.max(0.001, width * 2.4), l, scene.seed);
-        const detailStrength = clamp01(options.milkyWay.structure * 0.78);
-        const structure = clamp01(broad * (
-          0.54 + (0.12 + 0.82 * micro) * detailStrength + 0.14 * micro * detailStrength
-        ));
-
-        // Poussière : rift longitudinal, filaments ridged et poches sombres.
-        const d1 = ridged3(nC, cl * 3.4, sl * 3.4, b * 15, 4);
-        const d2 = fbm3(nD, cl * 10, sl * 10, b * 34, 3);
-        const rift = ridged3(nC, cl * 2.3 - 4.7, sl * 2.3 + 1.8, b * 9, 3, 2.05, 0.5);
-        const dustField = d1 * 0.52 + rift * 0.18
-          + (d2 * 0.5 + 0.5) * 0.18 + (0.5 - micro) * 0.12;
-        const dustMask = noiseSmooth(0.38, 0.78, dustField)
-          * Math.exp(-0.5 * Math.pow(db / (width * 1.15), 2));
-        // Rift longitudinal : une lane sombre suit le cœur de la bande sur
-        // toute sa longueur, avec un défilé variable au lieu d’un trait droit.
-        const laneNoise = fbm3(nD, cl * 1.8 + 11.7, sl * 1.8 - 6.3, b * 4, 2);
-        const laneOffset = width * (0.14 + 0.11 * Math.sin(l * 2 - 0.7) + 0.15 * laneNoise);
-        const dustLane = Math.exp(-0.5 * Math.pow((db - laneOffset) / (width * 0.33), 2))
-          * (0.5 + 0.5 * (0.5 + 0.5 * s2));
-        const dust = 1 - clamp01(
-          dustMask * 0.94 * options.milkyWay.dust * (0.3 + 0.7 * core)
-          + dustLane * 0.22 * options.milkyWay.dust,
-        );
-
-        const coreGlow = Math.exp(-Math.pow(coreDist / 24, 2)) * 0.42
-          + Math.exp(-Math.pow(coreDist / 62, 2)) * 0.12;
-
-        const mwAmt = band * lBright * structure * dust * options.milkyWay.intensity;
-        const haloAmt = outer * lBright * (0.6 + 0.4 * s1) * options.milkyWay.intensity;
-        mwLight = clamp01(mwAmt + haloAmt * 0.5);
-        const coreMix = clamp01(core * 0.72 + coreGlow * 0.22);
-        const cr = lerp(mwCool[0], mwCore[0], coreMix);
-        const cg = lerp(mwCool[1], mwCore[1], coreMix);
-        const cb = lerp(mwCool[2], mwCore[2], coreMix);
-
-        // Le halo diffus reste froid ; le cœur ajoute une touche crème.
-        const scale = 0.27;
-        r += cr * mwAmt * scale + mwCool[0] * haloAmt * 0.022 + mwCore[0] * coreGlow * 0.05;
-        g += cg * mwAmt * scale + mwCool[1] * haloAmt * 0.022 + mwCore[1] * coreGlow * 0.045;
-        bl += cb * mwAmt * scale + mwCool[2] * haloAmt * 0.022 + mwCore[2] * coreGlow * 0.04;
-
-        // Nébuleuses colorées le long de la bande, concentrées en nœuds.
-        if (options.milkyWay.nebula > 0) {
-          const nb = fbm3(nD, cl * 2.6, sl * 2.6, b * 7, 3);
-          const knots = ridged3(nE, cl * 6.2 + 3.4, sl * 6.2 - 2.1, b * 13, 3, 2.2, 0.5);
-          const mask = noiseSmooth(0.42, 0.82, nb * 0.65 + knots * 0.35)
-            * band * Math.exp(-Math.pow(coreDist / 42, 2));
-          const nc = nebulaColors[Math.floor((0.5 + 0.5 * s2) * nebulaColors.length) % nebulaColors.length];
-          const amt = mask * options.milkyWay.nebula * 0.055;
-          r += nc[0] * amt;
-          g += nc[1] * amt;
-          bl += nc[2] * amt;
-        }
-
-        // H-alpha près du cœur.
-        const haN = fbm3(nB, cl * 4.1 + 3, sl * 4.1, b * 9, 3);
-        const haKnots = ridged3(nE, cl * 8.4 - 2.2, sl * 8.4, b * 17, 2, 2.1, 0.5);
-        const haMask = noiseSmooth(0.5, 0.9, haN * 0.7 + haKnots * 0.3)
-          * Math.exp(-Math.pow(coreDist / 30, 2)) * band;
-        const haAmt = haMask * 0.05 * options.milkyWay.intensity;
-        r += mwHa[0] * haAmt;
-        g += mwHa[1] * haAmt;
-        bl += mwHa[2] * haAmt;
+      // Voie lactée : modèle galactique (src/milkyway.js).
+      if (mwSample) {
+        mwSample(gx, gy, gz, mwOut);
+        r += mwOut[0];
+        g += mwOut[1];
+        bl += mwOut[2];
+        mwLight = clamp01(mwOut[3]);
       }
 
       // Aurores boréales.
@@ -818,6 +718,78 @@ function horizonExtinction(y, height, horizon, color) {
   };
 }
 
+/**
+ * Carte grossière de la densité d’étoiles de la Voie lactée (out[3] du
+ * modèle galactique), lue par interpolation bilinéaire.
+ */
+function buildStarMap(scene, W, H) {
+  const step = Math.max(4, Math.round(Math.max(W, H) / 480));
+  const gw = Math.ceil(W / step) + 1;
+  const gh = Math.ceil(H / step) + 1;
+  const data = new Float32Array(gw * gh);
+  const out = new Float64Array(4);
+  for (let j = 0; j < gh; j++) {
+    const ny = 1 - ((j * step) / H) * 2;
+    for (let i = 0; i < gw; i++) {
+      const nx = ((i * step) / W) * 2 - 1;
+      const d = scene.projector.unproject(nx, ny);
+      scene.milkyWaySample(dot(d, GAL_X), dot(d, GAL_Y), dot(d, GAL_Z), out);
+      data[j * gw + i] = out[3];
+    }
+  }
+  const sorted = Float32Array.from(data).sort();
+  const ref = Math.max(1e-4, sorted[Math.floor(sorted.length * 0.985)]);
+  return {
+    ref,
+    at(px, py) {
+      const fx = Math.max(0, Math.min(gw - 1.001, px / step));
+      const fy = Math.max(0, Math.min(gh - 1.001, py / step));
+      const x0 = Math.floor(fx);
+      const y0 = Math.floor(fy);
+      const tx = fx - x0;
+      const ty = fy - y0;
+      const i = y0 * gw + x0;
+      return (data[i] * (1 - tx) + data[i + 1] * tx) * (1 - ty)
+        + (data[i + gw] * (1 - tx) + data[i + gw + 1] * tx) * ty;
+    },
+  };
+}
+
+/**
+ * Poussière d’étoiles : des centaines de milliers d’étoiles trop faibles
+ * pour être vues une à une. C’est elles qui donnent à la Voie lactée son
+ * grain de photo, au lieu d’un voile lisse.
+ */
+function drawUnresolvedStars(buf, W, H, scene, mwMap) {
+  const { options } = scene;
+  const rng = makeRng(hash32(`${scene.seed}:poussiere-etoiles`));
+  const target = Math.min(1200000, Math.round(
+    (W * H / 22) * options.stars.density * Math.sqrt(options.milkyWay.intensity),
+  ));
+  const tints = [];
+  for (let k = 0; k < 12; k++) tints.push(starColor(3600 + k * 600, options.stars.colors * 0.55));
+  const radius = 0.55 * Math.max(1, Math.min(W, H) / 1100);
+  const horizon = options.landscape.horizon;
+  const bright = options.stars.brightness;
+  const floor = 0.06 + 0.03 * Math.max(0, options.stars.limitingMagnitude - 5);
+  let n = 0;
+  let tries = 0;
+  while (n < target && tries < target * 10) {
+    tries++;
+    const px = rng.next() * W;
+    const py = rng.next() * H;
+    // Plancher : le ciel entier est semé d’étoiles faibles, pas seulement la bande.
+    if (rng.next() > floor + mwMap.at(px, py) / mwMap.ref) continue;
+    n++;
+    const v = rng.next();
+    // Distribution très asymétrique : beaucoup de points à peine visibles,
+    // quelques-uns qui ressortent, comme les magnitudes réelles.
+    const amp = (0.012 + 0.05 * v * v + 0.28 * Math.pow(v, 8)) * bright
+      * horizonExtinction(py, H, horizon, tints[0]).factor;
+    addGlow(buf, W, H, px, py, radius, tints[Math.floor(rng.next() * tints.length)], amp);
+  }
+}
+
 function drawStars(buf, W, H, scene) {
   const { options } = scene;
   const rng = makeRng(hash32(`${scene.seed}:stars`));
@@ -838,6 +810,8 @@ function drawStars(buf, W, H, scene) {
   const halo = options.stars.halo;
   const colorSat = options.stars.colors;
 
+  const mwMap = mw.enabled && scene.milkyWaySample ? buildStarMap(scene, W, H) : null;
+
   let placed = 0;
   let guard = 0;
   while (placed < count && guard < count * 4) {
@@ -847,7 +821,13 @@ function drawStars(buf, W, H, scene) {
     const d = projector.unproject(nx, ny);
     const b = Math.asin(Math.max(-1, Math.min(1, dot(d, GAL_Z)))) * RAD;
     // Concentration vers la bande (nuages d’étoiles), sans vider le reste.
-    if (mw.enabled) {
+    if (mwMap) {
+      // Les étoiles suivent la lumière de la Voie lactée : nombreuses dans
+      // les nuages stellaires, presque absentes des bandes de poussière.
+      const dens = mwMap.at((nx * 0.5 + 0.5) * W, (0.5 - ny * 0.5) * H) / mwMap.ref;
+      const p = 0.3 + 0.7 * Math.min(1, dens);
+      if (rng.next() > p) continue;
+    } else if (mw.enabled) {
       const p = 0.35 + 0.65 * Math.exp(-Math.pow(b / 26, 2));
       if (rng.next() > p) continue;
     }
@@ -870,7 +850,7 @@ function drawStars(buf, W, H, scene) {
     if (px < -4 || py < -4 || px > W + 4 || py > H + 4) continue;
 
     const atmosphere = horizonExtinction(py, H, options.landscape.horizon, col);
-    const amp = (0.034 + 3.2 * flux) * options.stars.brightness * atmosphere.factor;
+    const amp = (0.06 + 3.2 * flux) * options.stars.brightness * atmosphere.factor;
     const psfColor = atmosphere.color;
     addGlow(buf, W, H, px, py, r, psfColor, amp);
     if (flux > 0.08) {
@@ -886,6 +866,8 @@ function drawStars(buf, W, H, scene) {
     }
     placed++;
   }
+
+  if (mwMap) drawUnresolvedStars(buf, W, H, scene, mwMap);
 
   // Étoiles des constellations : positions et magnitudes réelles.
   for (const c of scene.constellations) {

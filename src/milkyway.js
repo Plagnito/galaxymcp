@@ -1,0 +1,230 @@
+'use strict';
+
+/**
+ * Voie lactée photographique, calculée en coordonnées galactiques.
+ *
+ * Le modèle suit ce qu'on voit sur une vraie pose longue :
+ *  - un disque mince dont l'épaisseur augmente vers le centre galactique,
+ *    plus un bulbe autour du Sagittaire ;
+ *  - des nuages d'étoiles marbrés (Sagittaire, Écu, Cygne, Carène…) aux
+ *    positions réelles ;
+ *  - de la poussière plus fine que le disque d'étoiles, turbulente et
+ *    filamenteuse, qui creuse la grande faille et rougit ses bords ;
+ *  - les nuages sombres d'Ophiuchus (Pipe, Rho Oph) au-dessus du cœur ;
+ *  - quelques nébuleuses H-alpha connues (Lagune, Carène, Amérique du Nord…).
+ *
+ * Tout le bruit est échantillonné sur la sphère (vecteur unitaire galactique) :
+ * il est isotrope, donc sans traînées parallèles ni raccord à l = ±180°.
+ *
+ * `createMilkyWay()` renvoie `sample(gx, gy, gz, out)` qui écrit dans `out`
+ * la lumière linéaire [r, g, b] et la densité d'étoiles visibles (out[3]),
+ * utilisée par drawStars pour peupler les nuages et vider les bandes sombres.
+ */
+
+const { MILKY_WAY_PALETTES, hexToLinear, clamp01, lerp } = require('./color');
+const { createNoise3D, smoothstep } = require('./noise');
+const { hash32 } = require('./rng');
+
+const RAD = 180 / Math.PI;
+
+/** Écart de longitude ramené dans [-180, 180]. */
+const wrap = (dl) => ((((dl + 180) % 360) + 360) % 360) - 180;
+
+function gauss2(l, b, l0, b0, sl, sb) {
+  const x = wrap(l - l0) / sl;
+  const y = (b - b0) / sb;
+  return Math.exp(-0.5 * (x * x + y * y));
+}
+
+// Nuages d'étoiles : longitude, latitude, étendues (degrés), amplitude.
+const STAR_CLOUDS = [
+  [4, -3.5, 5.5, 3.6, 0.62], // grand nuage du Sagittaire
+  [1, -6.5, 2.6, 2.0, 0.22], // fenêtre de Baade
+  [27, -2.2, 5.5, 3.0, 0.38], // nuage de l'Écu
+  [78, 1.0, 13, 5.0, 0.36], // nuage du Cygne
+  [-73, -0.6, 13, 4.0, 0.36], // Carène
+  [-52, -1.0, 9, 3.5, 0.26], // Centaure, Croix du Sud
+  [-28, -1.0, 8, 3.2, 0.22], // Règle
+];
+
+// Nébuleuses en émission : longitude, latitude, rayon (degrés), amplitude.
+const NEBULAE = [
+  [6.0, -1.2, 0.8, 1.0], // Lagune (M8)
+  [7.0, -0.3, 0.38, 0.55], // Trifide (M20)
+  [15.1, -0.7, 0.35, 0.6], // Oméga (M17)
+  [17.0, 0.8, 0.4, 0.45], // Aigle (M16)
+  [-72.4, -0.6, 1.1, 1.1], // nébuleuse de la Carène
+  [85.6, -1.0, 1.4, 0.6], // Amérique du Nord
+  [99.3, 3.7, 1.4, 0.38], // IC 1396
+  [-153.9, -2.0, 0.9, 0.45], // Rosette
+  [160.6, -12.0, 1.6, 0.32], // Californie
+  [-151.0, -19.4, 0.7, 0.9], // Orion (M42)
+];
+
+function fbmS(n, x, y, z, f, octaves, gain = 0.5) {
+  let amp = 1;
+  let sum = 0;
+  let norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    sum += amp * n(x * f + 17.3, y * f - 9.1, z * f + 3.7);
+    norm += amp;
+    amp *= gain;
+    f *= 2.03;
+  }
+  return sum / norm;
+}
+
+function ridgedS(n, x, y, z, f, octaves, gain = 0.5) {
+  let amp = 1;
+  let sum = 0;
+  let norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    const v = 1 - Math.abs(n(x * f - 4.2, y * f + 11.8, z * f - 6.6));
+    sum += amp * v * v;
+    norm += amp;
+    amp *= gain;
+    f *= 2.07;
+  }
+  return sum / norm;
+}
+
+function createMilkyWay(options, seed) {
+  const mw = options.milkyWay;
+  const pal = MILKY_WAY_PALETTES[mw.palette] || MILKY_WAY_PALETTES.naturelle;
+  const cool = hexToLinear(pal.cool);
+  const warm = hexToLinear(pal.core);
+  const ha = hexToLinear(pal.ha);
+
+  const noise = (tag) => createNoise3D(hash32(`${seed}:voie-lactee:${tag}`));
+  const nWarp = noise('plan');
+  const nA = noise('nuages');
+  const nB = noise('grain');
+  const nQ1 = noise('remous-1');
+  const nQ2 = noise('remous-2');
+  const nT = noise('turbulence');
+  const nF = noise('filaments');
+  const nO = noise('ophiuchus');
+  const nH = noise('halpha');
+
+  const widthK = mw.width / 9;
+  const structure = mw.structure;
+  const dustK = mw.dust;
+  const coreK = mw.core;
+  const nebK = mw.nebula;
+  const K = 0.11 * mw.intensity;
+
+  return function sample(gx, gy, gz, out) {
+    const b = Math.asin(gz < -1 ? -1 : gz > 1 ? 1 : gz) * RAD;
+    const l = Math.atan2(gy, gx) * RAD;
+    const ab = Math.abs(b);
+    const lc = Math.exp(-0.5 * (l / 38) * (l / 38));
+    const hBase = widthK * (2.4 + 3.4 * lc);
+
+    // Halo diffus : très faible, froid, presque sans structure.
+    const halo = 0.05 * Math.exp(-0.5 * Math.pow(b / (hBase * 4.5), 2)) * (0.35 + lc);
+    if (ab > 45) {
+      out[0] = K * cool[0] * halo;
+      out[1] = K * cool[1] * halo;
+      out[2] = K * cool[2] * halo;
+      out[3] = halo * 0.4;
+      return;
+    }
+
+    // Plan légèrement ondulé et épaisseur variable.
+    const warpB = 1.1 * widthK * fbmS(nWarp, gx, gy, gz, 2.5, 2);
+    const bp = b - warpB;
+    const h = hBase * (1 + 0.25 * fbmS(nWarp, gx, gy, gz, 5.5, 2));
+    const x = bp / h;
+    const disk = 0.8 * Math.exp(-0.5 * x * x) + 0.2 * Math.exp(-Math.abs(x) / 1.2);
+    const lp = 0.18 + 0.52 * Math.exp(-0.5 * (l / 52) * (l / 52));
+
+    let clouds = 0;
+    for (let i = 0; i < STAR_CLOUDS.length; i++) {
+      const c = STAR_CLOUDS[i];
+      clouds += c[4] * gauss2(l, b, c[0], c[1], c[2] * widthK, c[3] * widthK);
+    }
+    const bulgeCore = Math.exp(-0.5 * ((l / 9) * (l / 9) + (b / (6.5 * widthK)) ** 2));
+    const bulge = coreK * (bulgeCore
+      + 0.18 * Math.exp(-0.5 * ((l / 18) * (l / 18) + (b / (9 * widthK)) ** 2)));
+
+    // Marbrure des nuages d'étoiles : log-normale, donc des zones très
+    // denses et d'autres creuses, comme sur une vraie photo.
+    const m1 = fbmS(nA, gx, gy, gz, 4.5, 3);
+    const m2 = fbmS(nB, gx, gy, gz, 24, 4, 0.6);
+    const S = Math.exp(structure * (0.6 * m1 + 0.75 * m2));
+    const starlight = (lp * disk + clouds + bulge) * S;
+
+    // Poussière : couche plus mince que les étoiles, remuée par un champ
+    // de déformation, pour des bandes qui serpentent et se ramifient.
+    const q1 = fbmS(nQ1, gx, gy, gz, 3.2, 2);
+    const q2 = fbmS(nQ2, gx, gy, gz, 3.2, 2);
+    const X = gx + 0.09 * q1;
+    const Y = gy + 0.09 * q2;
+    const Z = gz - 0.07 * (q1 - q2);
+    const turb = fbmS(nT, X, Y, Z, 9, 6, 0.58);
+    const fil = ridgedS(nF, X, Y, Z, 20, 3, 0.55);
+    const dustL = 0.35 + 0.65 * Math.exp(-0.5 * Math.pow(wrap(l - 32) / 48, 2))
+      + 0.15 * Math.exp(-0.5 * (l / 14) * (l / 14));
+    // Vue de loin, la poussière du centre galactique reste une couche fine :
+    // elle ne s’épaissit pas comme le bulbe, qui la déborde de part et d’autre.
+    const hd = widthK * (1.5 + 0.7 * lc) * (1 + 0.25 * q2);
+    const dz = Math.exp(-0.5 * Math.pow((bp - hd * 0.6 * q1) / hd, 2));
+    const tauPlane = dz * dustL
+      * (1.3 * smoothstep(-0.3, 0.4, turb) + 0.8 * fil * fil * fil);
+    // Grande faille : une bande sombre plus dense au milieu du plan, qui
+    // se dédouble et se perce selon la turbulence.
+    const rift = Math.exp(-0.5 * Math.pow((bp + hd * 0.15 - hd * 0.7 * q2) / (hd * 0.38), 2))
+      * smoothstep(-0.35, 0.18, turb) * dustL;
+
+    // Nuages sombres d'Ophiuchus, au-dessus du cœur.
+    let tauOph = 0;
+    const oph = gauss2(l, b, -3, 5.5, 5, 2.4) + 0.9 * gauss2(l, b, -6.5, 15, 4.5, 4)
+      + 0.6 * gauss2(l, b, -1, 10, 3, 6);
+    if (oph > 0.02) {
+      const o = ridgedS(nO, X, Y, Z, 11, 3, 0.55);
+      tauOph = oph * (0.08 + 1.9 * smoothstep(0.6, 0.9, o));
+    }
+
+    // Grain fin de la poussière : bords effilochés plutôt que taches lisses.
+    const fine = fbmS(nF, X, Y, Z, 90, 2, 0.6);
+    const tau = dustK * (1.0 * tauPlane + 0.95 * rift + 0.85 * tauOph) * (1 + 0.2 * lc)
+      * Math.max(0, 1 + 0.9 * fine);
+    const er = Math.exp(-tau * 0.78);
+    const eg = Math.exp(-tau);
+    const eb = Math.exp(-tau * 1.3);
+
+    // Couleur : bleutée dans les bras, crème vers le bulbe.
+    const w = clamp01(0.22 * lc + 1.15 * bulgeCore * coreK + 0.5 * clouds * lc);
+    const cr = lerp(cool[0], warm[0], w);
+    const cg = lerp(cool[1], warm[1], w);
+    const cb = lerp(cool[2], warm[2], w);
+
+    // H-alpha : nébuleuses connues + émission diffuse le long du plan.
+    let em = 0;
+    if (nebK > 0) {
+      for (let i = 0; i < NEBULAE.length; i++) {
+        const n = NEBULAE[i];
+        if (Math.abs(b - n[1]) > n[2] * 4) continue;
+        const dl = wrap(l - n[0]);
+        if (Math.abs(dl) > n[2] * 4) continue;
+        const d2 = (dl * dl + (b - n[1]) * (b - n[1])) / (n[2] * n[2]);
+        em += n[3] * Math.exp(-0.5 * d2);
+      }
+      const diffuse = dz * dustL * smoothstep(0.08, 0.5, fbmS(nH, gx, gy, gz, 7, 3)) * 0.2;
+      em = (em * (0.55 + 0.45 * fbmS(nH, X, Y, Z, 40, 2)) + diffuse) * nebK;
+      em *= Math.exp(-tau * 0.45);
+    }
+
+    out[0] = K * (cr * starlight * er + cool[0] * halo + ha[0] * em * 0.6);
+    out[1] = K * (cg * starlight * eg + cool[1] * halo + ha[1] * em * 0.6);
+    out[2] = K * (cb * starlight * eb + cool[2] * halo + ha[2] * em * 0.6);
+    out[3] = starlight * eg + halo * 0.4;
+    if (out.length > 4) {
+      out[4] = tauPlane;
+      out[5] = rift;
+      out[6] = tauOph;
+    }
+  };
+}
+
+module.exports = { createMilkyWay, STAR_CLOUDS, NEBULAE };

@@ -13,7 +13,7 @@ Serveur **MCP** et studio local qui génèrent des nuits étoilées procédurale
 ## Démarrage rapide
 
 ```bash
-cd D:\Claude\SideApps\galaxyimg
+cd D:\Claude\SideApps\GalaxyMCP
 node src/cli.js help
 node src/cli.js presets
 node src/cli.js night lac-voie-lactee --seed 42 --res preview
@@ -31,7 +31,7 @@ Le serveur parle JSON-RPC sur **stdin/stdout**. Les journaux vont sur stderr, do
   "mcpServers": {
     "galaxie": {
       "command": "node",
-      "args": ["D:/Claude/SideApps/galaxyimg/src/index.js"]
+      "args": ["D:/Claude/SideApps/GalaxyMCP/src/index.js"]
     }
   }
 }
@@ -93,6 +93,8 @@ node src/cli.js catalog limits
 node src/cli.js options milkyWay
 node src/cli.js tools
 ```
+
+La Voie lactée est calculée en coordonnées galactiques réelles (`src/milkyway.js`) : disque d’étoiles épaissi vers le centre, bulbe du Sagittaire, nuages d’étoiles aux positions connues (Sagittaire, Écu, Cygne, Carène), poussière turbulente plus fine que le disque qui creuse la grande faille et rougit ses bords, nuages sombres d’Ophiuchus et nébuleuses H-alpha (Lagune, Carène, Amérique du Nord…). Tout le bruit est échantillonné sur la sphère, donc isotrope. Les étoiles suivent la même carte : des centaines de milliers d’étoiles faibles peuplent les nuages et désertent les bandes sombres, ce qui donne le grain d’une pose longue.
 
 Le preset `photo-realiste` vise le rendu le plus naturel : ciel sombre, pollution lumineuse quasi nulle, Voie lactée peu saturée et structurée, étoiles fines sans croisillons, airglow discret, relief brumeux et post-traitement léger (peu de bloom, grain photo et vignettage modérés).
 
@@ -187,7 +189,8 @@ src/
   options.js      normalisation, catalogue, recettes, parseur d’assignations
   presets.js      27 presets
   render.js       orchestration du rendu et métadonnées
-  sky.js          voie lactée, étoiles, nébuleuses, Lune, planètes, météores…
+  sky.js          ciel, étoiles, Lune, planètes, météores, aurores…
+  milkyway.js     Voie lactée en coordonnées galactiques (disque, bulbe, poussière)
   landscape.js    relief, eau, silhouettes
   post.js         post-traitement et conversion sRGB
   raster.js       buffer linéaire, dessin, mise à l’échelle
