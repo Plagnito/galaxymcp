@@ -1,0 +1,50 @@
+{
+  "name": "@plagnito/galaxymcp",
+  "version": "1.0.0",
+  "description": "Studio et serveur MCP de nuits étoilées procédurales : voie lactée, aurores, lune, météores, paysages et post-traitement photographique.",
+  "main": "src/index.js",
+  "author": "Plagnito",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Plagnito/galaxymcp.git"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "starry-night",
+    "night-sky",
+    "milky-way",
+    "astrophotography",
+    "procedural-art",
+    "image-generation",
+    "png",
+    "aurora",
+    "constellations",
+    "zero-dependency"
+  ],
+  "files": [
+    "src",
+    "web",
+    "scripts",
+    "README.md",
+    "LICENSE"
+  ],
+  "bin": {
+    "galaxymcp": "src/index.js",
+    "galaxie": "src/cli.js"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "studio": "node src/cli.js studio",
+    "test": "node scripts/smoke.js",
+    "demo": "node scripts/demo.js",
+    "preview": "node scripts/preview.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

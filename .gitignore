@@ -1,0 +1,6 @@
+# Rendus générés (images, recettes, planches) : pas de binaires dans le dépôt
+output/
+tmp/
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Galaxie Studio — nuits étoilées procédurales</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="stars-bg" aria-hidden="true"></div>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">✦</span>
+      <div>
+        <h1>Galaxie Studio</h1>
+        <p>Nuits étoilées procédurales · zéro dépendance</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="status" class="status">Connexion…</span>
+      <button id="theme-toggle" class="ghost" type="button" title="Basculer le thème">◐ Thème</button>
+    </div>
+  </header>
+
+  <main>
+    <nav class="tabs" id="tabs" aria-label="Outils">
+      <button class="tab active" data-tool="generate_night" type="button">🌌 Nuit</button>
+      <button class="tab" data-tool="generate_variations" type="button">▦ Variantes</button>
+      <button class="tab" data-tool="create_timelapse" type="button">▶ Animation</button>
+      <button class="tab" data-tool="random_night" type="button">🎲 Hasard</button>
+      <button class="tab" data-tool="inspect_sky" type="button">🔭 Ciel</button>
+      <button class="tab" data-tool="render_recipe" type="button">↺ Recette</button>
+      <button class="tab" data-tab="outputs" type="button">📁 Fichiers</button>
+    </nav>
+
+    <div class="layout">
+      <section class="panel form-panel" id="form-panel">
+        <div class="panel-head">
+          <div>
+            <h2 id="tool-title">Générer une nuit</h2>
+            <p id="tool-description">Configuration de l’image.</p>
+          </div>
+          <button id="reset-form" class="ghost small" type="button">Réinitialiser</button>
+        </div>
+        <form id="tool-form" autocomplete="off"></form>
+      </section>
+
+      <section class="panel result-panel" id="result-panel">
+        <div class="panel-head">
+          <div>
+            <h2>Résultat</h2>
+            <p id="result-subtitle">L’aperçu apparaîtra ici.</p>
+          </div>
+          <span id="elapsed" class="pill"></span>
+        </div>
+        <div id="preview" class="preview empty">
+          <div class="empty-state">
+            <div class="empty-icon">✧</div>
+            <p>Choisissez un preset, puis lancez le rendu.</p>
+            <small>Le rendu est déterministe : même graine + mêmes options = même image.</small>
+          </div>
+        </div>
+        <pre id="result-json" class="result-json" hidden></pre>
+        <div id="result-actions" class="result-actions" hidden></div>
+      </section>
+    </div>
+
+    <section class="panel outputs-panel" id="outputs-panel" hidden>
+      <div class="panel-head">
+        <div>
+          <h2>Fichiers générés</h2>
+          <p>Archivage et restauration sans suppression définitive.</p>
+        </div>
+        <button id="refresh-outputs" class="ghost small" type="button">↻ Actualiser</button>
+      </div>
+      <div id="outputs-list" class="outputs-list">Chargement…</div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

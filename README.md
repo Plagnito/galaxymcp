@@ -1,0 +1,209 @@
+# Galaxie Studio
+
+Serveur **MCP** et studio local qui génèrent des nuits étoilées procédurales : Voie lactée, nébuleuses, aurores, Lune, planètes, météores, constellations, paysages et post-traitement photographique.
+
+- **Zéro dépendance npm** : Node.js ≥ 18 suffit (CommonJS, `node:*` uniquement).
+- **Sortie PNG / APNG** encodée en JavaScript pur, avec métadonnées `tEXt` reproductibles.
+- **Trois façades, une seule logique** : MCP stdio, CLI et atelier web consomment les mêmes outils (`src/tools.js`).
+- **Réellement configurable** : 27 presets, catalogue d’options documenté, recettes JSON et graines déterministes.
+- Aucun appel réseau, aucun modèle d’image externe : tout est calculé localement.
+
+> ⚠️ Le rendu est une composition d’art génératif, pas une simulation astrophysique complète. Les éphémérides (Lune, crépuscules, planètes, centre galactique) sont calculées ; l’apparence des nébuleuses, du relief et de la lumière est artistique.
+
+## Démarrage rapide
+
+```bash
+cd D:\Claude\SideApps\galaxyimg
+node src/cli.js help
+node src/cli.js presets
+node src/cli.js night lac-voie-lactee --seed 42 --res preview
+node src/cli.js studio --port 4780
+```
+
+Aucun `npm install` n’est nécessaire. Les images sont écrites dans `output/` (ignoré par Git). Le registre des fichiers et les archives se trouvent dans `output/.galaxie-outputs/`.
+
+## Utiliser comme serveur MCP
+
+Le serveur parle JSON-RPC sur **stdin/stdout**. Les journaux vont sur stderr, donc stdout reste réservé au protocole.
+
+```json
+{
+  "mcpServers": {
+    "galaxie": {
+      "command": "node",
+      "args": ["D:/Claude/SideApps/galaxyimg/src/index.js"]
+    }
+  }
+}
+```
+
+Protocoles négociés : `2024-11-05`, `2025-03-26`, `2025-06-18` ( repli sur `2025-06-18`). Les réponses sont sérialisées dans l’ordre des requêtes, même quand plusieurs rendus tournent en parallèle. Le serveur attend la fin des rendus en cours avant de quitter.
+
+Exemple de requête :
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"generate_night","arguments":{"preset":"orion","seed":7,"resolution":"preview"}}}
+```
+
+### Outils exposés (12)
+
+| Outil | Rôle |
+| --- | --- |
+| `generate_night` | Image complète, avec preset, graine, date, lieu, options imbriquées et sauvegarde. |
+| `generate_variations` | Planche de plusieurs graines ou recettes. |
+| `create_timelapse` | Animation APNG qui fait évoluer ciel, Lune et saison. |
+| `create_contact_sheet` | Planche légendée à partir de PNG existants ou de `file_id`. |
+| `random_night` | Tirage reproductible d’un preset et d’options, avec thème ou tags. |
+| `inspect_sky` | Rapport d’observation : crépuscules, phase lunaire, planètes, visibilité, Bortle, exposition. |
+| `render_recipe` | Rejoue une recette JSON complète, telle que stockée dans les métadonnées. |
+| `list_catalog` | Presets, palettes, paysages, résolutions, limites, valeurs par défaut. |
+| `describe_options` | Documentation d’une option ou d’un groupe d’options. |
+| `list_outputs` | Liste paginée des fichiers générés. |
+| `manage_outputs` | `list`, `archive` ou `restore` via `file_id`. |
+| `export_gallery_html` | Galerie HTML autonome, sans JavaScript ni ressource externe. |
+
+Chaque outil renvoie `content` (texte lisible) et `structuredContent` (données exploitables). Les erreurs d’outil utilisent `isError: true` plutôt qu’une erreur JSON-RPC, afin que le modèle puisse les lire et corriger ses arguments.
+
+## CLI
+
+Les commandes sont les mêmes outils, avec des raccourcis pratiques.
+
+```bash
+# Une nuit, en n’écrivant pas le fichier
+node src/cli.js night orion --seed 7 --no-save --json
+
+# Surcharges imbriquées
+node src/cli.js night lac-voie-lactee --seed 42 aspect=9:16 \
+  milkyWay.intensity=1.4 stars.density=1.3 post.bloom=0.7
+
+# Variantes, animation, éphémérides
+node src/cli.js variations 6 --preset nuit-boreale --columns 3 --seed 9
+node src/cli.js timelapse 12 --preset orion --delay-ms 160
+node src/cli.js sky 2026-08-12 --lat 44.5 --lon 6.5
+
+# Recette extraite des métadonnées, puis galerie
+node src/cli.js recipe '{"preset":"orion","seed":7,"resolution":"preview"}'
+node src/cli.js gallery 'Mon portfolio'
+
+# Découverte
+node src/cli.js presets
+node src/cli.js catalog limits
+node src/cli.js options milkyWay
+node src/cli.js tools
+```
+
+Le preset `photo-realiste` vise le rendu le plus naturel : ciel sombre, pollution lumineuse quasi nulle, Voie lactée peu saturée et structurée, étoiles fines sans croisillons, airglow discret, relief brumeux et post-traitement léger (peu de bloom, grain photo et vignettage modérés).
+
+```bash
+node src/cli.js night photo-realiste --seed 7 --resolution 4k
+```
+
+Toute valeur positionnelle `clé=valeur` est convertie en arbre d’options : nombres, booléens, `null`, tableaux JSON et objets JSON sont reconnus. Les raccourcis connus (`--seed`, `--preset`, `--aspect`, …) écrasent la même clé dans les surcharges.
+
+`--out <dossier>` et la variable d’environnement `GALAXIE_OUTPUT_DIR` permettent de changer le dossier de sortie.
+
+## Atelier web local
+
+```bash
+node src/cli.js studio --port 4780
+# ou : npm run studio
+```
+
+Ouvrir <http://127.0.0.1:4780>. L’interface propose un onglet par outil de rendu, des formulaires générés depuis les schémas MCP, un aperçu, le JSON structuré et la gestion des fichiers (archiver/restaurer). Le serveur n’écoute que `127.0.0.1` par défaut.
+
+API JSON :
+
+- `GET /api/health` — état du serveur.
+- `GET /api/options` — `catalog`, `options`, `tools`.
+- `POST /api/generate` — `{ "tool": "generate_night", "arguments": { ... } }`.
+- `GET /api/outputs?offset=0&limit=30` — fichiers générés.
+- `POST /api/outputs` — `{ "action": "archive" | "restore", "file_id": "…" }`.
+- `GET /image/<nom.png>` — sert un fichier du dossier de sortie (protection contre les traversées de chemin).
+
+Le studio est un outil de travail local, pas un service public : ne l’exposez pas sur Internet sans authentification.
+
+## Options et recettes
+
+La source de vérité est `catalog()` dans `src/options.js`, exposée par `list_catalog` et `/api/options`. Groupes principaux :
+
+- `sky` : dégradé, airglow, pollution lumineuse, lueur d’horizon.
+- `stars` : densité, magnitude limite, couleurs, halos, spikes.
+- `milkyWay` : intensité, palette, largeur, noyau, poussière, structure, angle, nébuleuses.
+- `camera` : cible, RA/Dec, champ, projection gnomonique ou stéréographique, rotation.
+- `constellations` : figures, lignes, étiquettes, couleur.
+- `moon`, `planets`, `meteors`, `satellites`, `aurora` : corps et phénomènes.
+- `clouds`, `landscape`, `props` : nuages, relief, eau, arbres, silhouettes.
+- `post` : exposition, contraste, température, bloom, halation, grain, vignettage, tonemap ACES…
+- `labels`, `frame`, `output`, `metadata`.
+
+Dimensions : `preview` (960 px), `hd` (1600 px), `2k`, `4k`, ou `custom` avec `width`/`height`. Formats : `9:16`, `16:9`, `21:9`, `1:1`, etc. Supersampling de 1 à 3. Limites : 12 Mpixels, 12 variantes, 60 images d’animation, 7680 px par côté.
+
+`recipeOf(options)` produit une recette sans champs calculés (`width`, `height`, `aspectRatio`, identifiants de preset). Elle est écrite dans le PNG sous `Recipe` et peut être rejouée avec `render_recipe`.
+
+Exemple de recette :
+
+```json
+{
+  "seed": 42,
+  "date": "2026-08-12T22:30:00",
+  "latitude": 44.5,
+  "longitude": 6.5,
+  "bortle": 2,
+  "style": "photo",
+  "palette": "nuit-profonde",
+  "sky": { "airglow": 0.3 },
+  "milkyWay": { "intensity": 1.3, "dust": 1.2 },
+  "landscape": { "type": "lac", "water": true }
+}
+```
+
+## Tests et démos
+
+```bash
+npm test              # 7 vérifications : catalogue, déterminisme, PNG, APNG, MCP, JSON-RPC
+npm run demo          # 4 nuits + variantes + APNG + planche + galerie dans output/
+npm run preview       # une vignette par preset + planche de contact
+npm run preview -- orion boreale --columns 2 --size 400
+```
+
+`npm test` n’écrit aucun fichier. `npm run demo` et `npm run preview` remplacent leurs propres fichiers quand ils existent (`overwrite: true`).
+
+## Fichiers générés
+
+Les noms incluent la date, le preset et la graine, par exemple `2026-11-27T07-04-23-lac-voie-lactee-42.png`. Un registre JSON sous `.galaxie-outputs/` attribue un `file_id` stable à chaque fichier. `manage_outputs` déplace les fichiers archivés dans `output/.galaxie-outputs/archive/` ; ils restent listables et restaurables.
+
+Chaque PNG contient : `Title`, `Software`, `Seed`, `Preset`, `Aspect`, `Resolution`, `Date`, `Latitude`, `Longitude`, `Bortle` et `Recipe`. Désactivez avec `--no-metadata` ou `metadata: false`.
+
+## Structure
+
+```text
+src/
+  index.js        serveur MCP stdio et protocole JSON-RPC
+  tools.js        catalogue des 12 outils et dispatch partagé
+  cli.js          CLI et commande studio
+  studio.js       serveur HTTP local et API JSON
+  options.js      normalisation, catalogue, recettes, parseur d’assignations
+  presets.js      27 presets
+  render.js       orchestration du rendu et métadonnées
+  sky.js          voie lactée, étoiles, nébuleuses, Lune, planètes, météores…
+  landscape.js    relief, eau, silhouettes
+  post.js         post-traitement et conversion sRGB
+  raster.js       buffer linéaire, dessin, mise à l’échelle
+  png.js          encodeur/décodeur PNG et encodeur APNG
+  gallery.js      sorties, planches de contact, galerie HTML
+  astronomy.js    éphémérides et constellations
+  noise.js        bruit et fractales
+  color.js        courbes de couleur et palettes
+  rng.js          générateur aléatoire déterministe
+  text.js         étiquettes sur l’image
+web/              interface de l’atelier
+scripts/          smoke, démo, aperçu
+```
+
+Les outils futurs doivent consommer `catalog` et `parseOptionAssignment()` depuis `src/options.js` plutôt que de recréer le schéma d’options.
+
+## Licence
+
+MIT — voir `LICENSE`.
