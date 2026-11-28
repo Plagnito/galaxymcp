@@ -595,7 +595,9 @@ function renderBackground(scene, bw, bh) {
       let r;
       let g;
       let bl;
-      const grad = sampleStops(palette.stops, t);
+      // Ciel seul : pas d’horizon dans le cadre, donc un fond presque uniforme
+      // (le dégradé vers l’horizon éclaircissait le bas et y noyait les étoiles).
+      const grad = sampleStops(palette.stops, options.landscape.type === 'none' ? 0.2 + 0.15 * t : t);
       const gradient = options.sky.gradient;
       r = grad[0] * gradient;
       g = grad[1] * gradient;
@@ -748,7 +750,15 @@ function starRadius(flux, scale) {
 
 // Extinction atmosphérique près de l’horizon : les étoiles faiblissent et
 // rougissent légèrement, comme sur une photographie prise au sol.
+/** Horizon utilisé pour l’extinction : aucun quand le cadre ne montre que le ciel. */
+function starHorizon(options) {
+  return options.landscape.type === 'none' ? null : options.landscape.horizon;
+}
+
 function horizonExtinction(y, height, horizon, color) {
+  // Ciel seul : pas d’horizon dans le cadre, donc pas d’atmosphère épaisse à
+  // traverser. Sans ce cas, le bas de l’image se vidait de ses étoiles.
+  if (horizon === null) return { factor: 1, color };
   const altitude = c01((horizon - y / height) / 0.3);
   const redden = (1 - altitude) * 0.3;
   return {
@@ -811,9 +821,11 @@ function drawUnresolvedStars(buf, W, H, scene, mwMap) {
   for (let k = 0; k < 12; k++) tints.push(starColor(3400 + k * 700, options.stars.colors * 0.85));
   // Étoiles faibles fines : une pose réelle les rend sur 1 à 2 pixels.
   const radius = 0.45 * Math.max(1, Math.min(W, H) / 1300);
-  const horizon = options.landscape.horizon;
+  const horizon = starHorizon(options);
   const bright = options.stars.brightness;
-  const floor = 0.06 + 0.03 * Math.max(0, options.stars.limitingMagnitude - 5);
+  // Loin du plan galactique, une pose longue montre encore des milliers
+  // d’étoiles : environ un tiers de la densité des nuages stellaires.
+  const floor = 0.2 + 0.04 * Math.max(0, options.stars.limitingMagnitude - 5);
   let n = 0;
   let tries = 0;
   while (n < target && tries < target * 10) {
@@ -869,7 +881,7 @@ function drawStars(buf, W, H, scene) {
       // Les étoiles suivent la lumière de la Voie lactée : nombreuses dans
       // les nuages stellaires, presque absentes des bandes de poussière.
       const dens = mwMap.at((nx * 0.5 + 0.5) * W, (0.5 - ny * 0.5) * H) / mwMap.ref;
-      const p = 0.3 + 0.7 * Math.min(1, dens);
+      const p = 0.45 + 0.55 * Math.min(1, dens);
       if (rng.next() > p) continue;
     } else if (mw.enabled) {
       const p = 0.35 + 0.65 * Math.exp(-Math.pow(b / 26, 2));
@@ -894,7 +906,7 @@ function drawStars(buf, W, H, scene) {
     const py = (0.5 - ny * 0.5) * H;
     if (px < -4 || py < -4 || px > W + 4 || py > H + 4) continue;
 
-    const atmosphere = horizonExtinction(py, H, options.landscape.horizon, col);
+    const atmosphere = horizonExtinction(py, H, starHorizon(options), col);
     // Réponse compressée, comme un capteur : les étoiles de magnitude 6 à 9
     // restent des points nets, les plus brillantes ne deviennent pas des disques.
     const amp = (0.045 + 2.4 * Math.pow(flux, 0.72)) * options.stars.brightness * atmosphere.factor;
@@ -926,7 +938,7 @@ function drawStars(buf, W, H, scene) {
       const flux = Math.pow(10, -0.4 * s.mag);
       const r = starRadius(flux, starScale) * 1.05;
       const col = starColor(s.temp, colorSat);
-      const atmosphere = horizonExtinction(py, H, options.landscape.horizon, col);
+      const atmosphere = horizonExtinction(py, H, starHorizon(options), col);
       // Même réponse que le champ tiré au hasard : aucune rupture entre les
       // étoiles du catalogue et les plus faibles.
       const amp = (0.045 + 2.4 * Math.pow(flux, 0.72)) * options.stars.brightness * atmosphere.factor;

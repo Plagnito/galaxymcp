@@ -482,10 +482,10 @@ const PRESETS = {
       sky: {
         gradient: 1.0,
         glow: 0.48,
-        airglow: 0.22,
-        lightPollution: 0.03,
+        airglow: 0,
+        lightPollution: 0,
         lightPollutionX: 0.82,
-        horizonGlow: 0.25,
+        horizonGlow: 0,
       },
       stars: {
         density: 1.1,
