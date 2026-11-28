@@ -15,7 +15,22 @@ const { slugify } = require('./options');
 const { decodePNG, encodePNG, readPNGSize } = require('./png');
 const { drawText } = require('./text');
 
-const DEFAULT_OUTPUT_DIR = path.join(__dirname, '..', 'output');
+const os = require('node:os');
+
+/**
+ * Dossier de sortie par défaut. Depuis les sources : ./output du dépôt.
+ * Installé par npm ou lancé par npx, le code vit dans node_modules (ou le
+ * cache _npx) : les images iraient se perdre là. On écrit alors dans le
+ * dossier Images de l'utilisateur, sous « Galaxie Studio ».
+ */
+function defaultOutputDir() {
+  const pkgRoot = path.join(__dirname, '..');
+  if (!pkgRoot.split(path.sep).includes('node_modules')) return path.join(pkgRoot, 'output');
+  const home = os.homedir();
+  const pictures = ['Pictures', 'Images'].map((d) => path.join(home, d)).find((d) => fs.existsSync(d));
+  return path.join(pictures || home, 'Galaxie Studio');
+}
+const DEFAULT_OUTPUT_DIR = defaultOutputDir();
 const ACTIONS = ['list', 'archive', 'restore'];
 const REGISTRY_DIR = '.galaxie-outputs';
 const RECORD_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;

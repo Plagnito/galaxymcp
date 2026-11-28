@@ -1,7 +1,7 @@
 {
   "name": "@plagnito/galaxymcp",
   "version": "1.0.0",
-  "description": "Studio et serveur MCP de nuits étoilées procédurales : voie lactée, aurores, lune, météores, paysages et post-traitement photographique.",
+  "description": "Serveur MCP et studio de nuits étoilées réalistes : vraie Voie lactée (ESO), vraies étoiles (Yale BSC), aurores, Lune, paysages et post-traitement photographique. Zéro dépendance.",
   "main": "src/index.js",
   "author": "Plagnito",
   "license": "MIT",
@@ -28,6 +28,7 @@
     "web",
     "scripts",
     "README.md",
+    "NOTICE.md",
     "LICENSE"
   ],
   "bin": {
@@ -46,5 +47,9 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "homepage": "https://github.com/Plagnito/galaxymcp#readme",
+  "bugs": {
+    "url": "https://github.com/Plagnito/galaxymcp/issues"
   }
 }

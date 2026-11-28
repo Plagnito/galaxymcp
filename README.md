@@ -10,17 +10,28 @@ Serveur **MCP** et studio local qui génèrent des nuits étoilées procédurale
 
 > ⚠️ Le rendu est une composition d’art génératif, pas une simulation astrophysique complète. Les éphémérides (Lune, crépuscules, planètes, centre galactique) sont calculées ; l’apparence des nébuleuses, du relief et de la lumière est artistique.
 
-## Démarrage rapide
+## Installation
 
 ```bash
-cd D:\Claude\SideApps\GalaxyMCP
-node src/cli.js help
-node src/cli.js presets
-node src/cli.js night lac-voie-lactee --seed 42 --res preview
-node src/cli.js studio --port 4780
+# Sans installation, avec npx
+npx -y -p @plagnito/galaxymcp galaxie night photo-realiste --seed 7 --res hd
+
+# Ou installé globalement : commandes galaxie (CLI et atelier) et galaxymcp (serveur MCP)
+npm install -g @plagnito/galaxymcp
+galaxie presets
+galaxie studio --port 4780
 ```
 
-Aucun `npm install` n’est nécessaire. Les images sont écrites dans `output/` (ignoré par Git). Le registre des fichiers et les archives se trouvent dans `output/.galaxie-outputs/`.
+Node.js 18 ou plus récent suffit, aucune autre dépendance. Installé par npm, le studio enregistre les images dans **Images/Galaxie Studio** (dossier personnel) ; depuis les sources, dans `output/`. `--out <dossier>` ou `GALAXIE_OUTPUT_DIR` changent ce dossier. Le registre des fichiers et les archives se trouvent dans son sous-dossier `.galaxie-outputs/`.
+
+Depuis les sources :
+
+```bash
+git clone https://github.com/Plagnito/galaxymcp.git
+cd galaxymcp
+node src/cli.js help
+node src/cli.js night lac-voie-lactee --seed 42 --res preview
+```
 
 ## Utiliser comme serveur MCP
 
@@ -30,12 +41,14 @@ Le serveur parle JSON-RPC sur **stdin/stdout**. Les journaux vont sur stderr, do
 {
   "mcpServers": {
     "galaxie": {
-      "command": "node",
-      "args": ["D:/Claude/SideApps/GalaxyMCP/src/index.js"]
+      "command": "npx",
+      "args": ["-y", "@plagnito/galaxymcp"]
     }
   }
 }
 ```
+
+Avec Claude Code : `claude mcp add galaxie -- npx -y @plagnito/galaxymcp`. Depuis les sources, remplacez la commande par `node` et le chemin de `src/index.js`.
 
 Protocoles négociés : `2024-11-05`, `2025-03-26`, `2025-06-18` ( repli sur `2025-06-18`). Les réponses sont sérialisées dans l’ordre des requêtes, même quand plusieurs rendus tournent en parallèle. Le serveur attend la fin des rendus en cours avant de quitter.
 
@@ -217,5 +230,8 @@ Les étoiles visibles à l’œil nu viennent du **Yale Bright Star Catalogue, 5
 La Voie lactée vient du **panorama de la Voie lactée de l’ESO** (ESO/S. Brunier, <https://www.eso.org/public/images/eso0932a/>), sous licence [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Le fichier `src/data/voie-lactee-eso.png` en est une version modifiée : réduite à 4096×2048, étoiles atténuées par filtre médian (elles sont redessinées depuis le catalogue), planètes présentes lors de la prise de vue retirées, léger débruitage. **Toute image produite avec la carte en est une adaptation et doit porter le crédit « ESO/S. Brunier »** : le studio l’écrit automatiquement dans les métadonnées PNG (`Copyright`, `Credit`). Pour revenir au modèle procédural, sans crédit requis : `milkyWay.map: false`.
 
 ## Licence
+
+Voir aussi `NOTICE.md` pour les conditions des données embarquées (carte ESO sous CC BY 4.0 avec crédit obligatoire, catalogue Yale).
+
 
 MIT — voir `LICENSE`.
