@@ -16,6 +16,7 @@ const {
 } = require('./raster');
 const { postProcess, toSRGB, drawFrame, drawLabels } = require('./post');
 const { encodePNG, encodeAPNG } = require('./png');
+const { loadMap, MAP_CREDIT } = require('./milkyway');
 
 /** Ajustements globaux selon le style demandé. */
 function applyStyle(options) {
@@ -164,6 +165,11 @@ function buildMetadata(options, scene) {
     Bortle: String(options.bortle),
     Recipe: JSON.stringify(recipe),
   };
+  // Licence CC BY 4.0 : le crédit accompagne toute image qui utilise la carte.
+  if (options.milkyWay.enabled && options.milkyWay.map && loadMap()) {
+    meta.Copyright = MAP_CREDIT;
+    meta.Credit = 'ESO/S. Brunier - https://www.eso.org/public/images/eso0932a/';
+  }
   return meta;
 }
 

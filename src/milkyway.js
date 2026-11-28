@@ -21,7 +21,10 @@
  * utilisée par drawStars pour peupler les nuages et vider les bandes sombres.
  */
 
-const { MILKY_WAY_PALETTES, hexToLinear, clamp01, lerp } = require('./color');
+const fs = require('node:fs');
+const path = require('node:path');
+const { MILKY_WAY_PALETTES, hexToLinear, clamp01, lerp, srgbToLinear } = require('./color');
+const { decodePNG } = require('./png');
 const { createNoise3D, smoothstep } = require('./noise');
 const { hash32 } = require('./rng');
 
@@ -99,7 +102,124 @@ function ridgedS(n, x, y, z, f, octaves, gain = 0.5) {
   return sum / norm;
 }
 
+/* ---------------------- carte réelle (ESO/S. Brunier) ---------------------- */
+
+/**
+ * Panorama de la Voie lactée de l’ESO (S. Brunier, CC BY 4.0), réduit à
+ * 2048×1024 et débarrassé de ses étoiles (src/data/voie-lactee-eso.png).
+ * Projection équirectangulaire en coordonnées galactiques : centre galactique
+ * au milieu, longitude croissante vers la gauche, latitude vers le haut.
+ * Chargée une fois, convertie en lumière linéaire, fond du ciel soustrait.
+ */
+const MAP_CREDIT = 'Voie lactée : ESO/S. Brunier (CC BY 4.0), réduite et sans étoiles';
+let MAP = null;
+function loadMap() {
+  if (MAP !== null) return MAP;
+  try {
+    const im = decodePNG(fs.readFileSync(path.join(__dirname, 'data', 'voie-lactee-eso.png')));
+    const n = im.width * im.height;
+    const lut = new Float32Array(256);
+    for (let i = 0; i < 256; i++) lut[i] = srgbToLinear(i / 255);
+    const data = new Float32Array(n * 3);
+    const lums = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      data[i * 3] = lut[im.rgb[i * 3]];
+      data[i * 3 + 1] = lut[im.rgb[i * 3 + 1]];
+      data[i * 3 + 2] = lut[im.rgb[i * 3 + 2]];
+      lums[i] = 0.2126 * data[i * 3] + 0.7152 * data[i * 3 + 1] + 0.0722 * data[i * 3 + 2];
+    }
+    // Fond du ciel de la photo (2e centile) : retiré, notre ciel a le sien.
+    const sorted = Float32Array.from(lums).sort();
+    const black = sorted[Math.floor(n * 0.02)];
+    const ref = Math.max(1e-4, sorted[Math.floor(n * 0.995)] - black);
+    for (let i = 0; i < n * 3; i++) data[i] = Math.max(0, data[i] - black);
+    MAP = { w: im.width, h: im.height, data, ref };
+  } catch {
+    MAP = false;
+  }
+  return MAP;
+}
+
+function sampleMap(map, l, b, out) {
+  const fx = (0.5 - l / 360) * map.w - 0.5;
+  const fy = Math.max(0, Math.min(map.h - 1.001, (0.5 - b / 180) * map.h - 0.5));
+  const x0 = Math.floor(fx);
+  const y0 = Math.floor(fy);
+  const tx = fx - x0;
+  const ty = fy - y0;
+  const xa = ((x0 % map.w) + map.w) % map.w;
+  const xb = (xa + 1) % map.w;
+  const ia = (y0 * map.w + xa) * 3;
+  const ib = (y0 * map.w + xb) * 3;
+  const ic = ((y0 + 1) * map.w + xa) * 3;
+  const id = ((y0 + 1) * map.w + xb) * 3;
+  const d = map.data;
+  for (let c = 0; c < 3; c++) {
+    out[c] = (d[ia + c] * (1 - tx) + d[ib + c] * tx) * (1 - ty)
+      + (d[ic + c] * (1 - tx) + d[id + c] * tx) * ty;
+  }
+}
+
+/**
+ * Voie lactée tirée de la carte réelle : structure, poussière et nébuleuses
+ * sont celles du vrai ciel. Un grain procédural très fin s’ajoute au-delà de
+ * la résolution de la carte (environ 0,18° par pixel). Les palettes autres que
+ * « naturelle » teintent la carte pour les presets stylisés.
+ */
+function createMapMilkyWay(options, seed, map) {
+  const mw = options.milkyWay;
+  const pal = MILKY_WAY_PALETTES[mw.palette] || MILKY_WAY_PALETTES.naturelle;
+  const tint = mw.palette === 'naturelle' ? 0 : 0.65;
+  const cool = hexToLinear(pal.cool);
+  const warm = hexToLinear(pal.core);
+  const nG = createNoise3D(hash32(`${seed}:voie-lactee:grain-carte`));
+  const widthK = mw.width / 9;
+  const K = 0.1 * mw.intensity / map.ref;
+  const px = new Float64Array(3);
+  const q1 = new Float64Array(3);
+  const q2 = new Float64Array(3);
+  return function sample(gx, gy, gz, out) {
+    const b = Math.asin(gz < -1 ? -1 : gz > 1 ? 1 : gz) * RAD;
+    const l = Math.atan2(gy, gx) * RAD;
+    sampleMap(map, l, b / widthK, px);
+    const lum = 0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2];
+    // Détail fin au-delà de la résolution de la carte, seulement là où elle a
+    // des bords (poussière contre nuages d’étoiles) : on aiguise le vrai dessin
+    // sans en inventer un autre dans les zones lisses.
+    const d = 360 / map.w;
+    sampleMap(map, l + d, b / widthK, q1);
+    sampleMap(map, l - d, b / widthK, q2);
+    const ex = Math.abs(q1[1] - q2[1]);
+    sampleMap(map, l, (b + d) / widthK, q1);
+    sampleMap(map, l, (b - d) / widthK, q2);
+    const edge = Math.min(1, ((ex + Math.abs(q1[1] - q2[1])) / (lum + map.ref * 0.02)) * 1.5);
+    const fine = fbmS(nG, gx, gy, gz, 320, 3, 0.6);
+    const grain = Math.exp(mw.structure * (0.08 + 0.22 * edge) * fine);
+    let r = px[0];
+    let g = px[1];
+    let bl = px[2];
+    if (tint > 0) {
+      const w = clamp01(lum / map.ref * 1.4);
+      r = lerp(r, lum * lerp(cool[0], warm[0], w), tint);
+      g = lerp(g, lum * lerp(cool[1], warm[1], w), tint);
+      bl = lerp(bl, lum * lerp(cool[2], warm[2], w), tint);
+    }
+    out[0] = r * K * grain;
+    out[1] = g * K * grain;
+    out[2] = bl * K * grain;
+    out[3] = (lum / map.ref) * 1.6 * grain;
+  };
+}
+
 function createMilkyWay(options, seed) {
+  if (options.milkyWay.map !== false) {
+    const map = loadMap();
+    if (map) return createMapMilkyWay(options, seed, map);
+  }
+  return createProceduralMilkyWay(options, seed);
+}
+
+function createProceduralMilkyWay(options, seed) {
   const mw = options.milkyWay;
   const pal = MILKY_WAY_PALETTES[mw.palette] || MILKY_WAY_PALETTES.naturelle;
   const cool = hexToLinear(pal.cool);
@@ -258,4 +378,4 @@ function createMilkyWay(options, seed) {
   };
 }
 
-module.exports = { createMilkyWay, STAR_CLOUDS, NEBULAE };
+module.exports = { createMilkyWay, loadMap, MAP_CREDIT, STAR_CLOUDS, NEBULAE };

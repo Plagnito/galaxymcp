@@ -193,6 +193,7 @@ src/
   sky.js          ciel, étoiles, Lune, planètes, météores, aurores…
   milkyway.js     Voie lactée en coordonnées galactiques (disque, bulbe, poussière)
   data/bsc5.json  Yale Bright Star Catalogue (9 096 étoiles réelles)
+  data/voie-lactee-eso.png  panorama ESO/S. Brunier sans étoiles (CC BY 4.0)
   landscape.js    relief, eau, silhouettes
   post.js         post-traitement et conversion sRGB
   raster.js       buffer linéaire, dessin, mise à l’échelle
@@ -212,6 +213,8 @@ Les outils futurs doivent consommer `catalog` et `parseOptionAssignment()` depui
 ## Données
 
 Les étoiles visibles à l’œil nu viennent du **Yale Bright Star Catalogue, 5e édition** (D. Hoffleit et W. H. Warren, 1991), distribué par le Harvard-Smithsonian Center for Astrophysics (<http://tdc-www.harvard.edu/catalogs/bsc5.html>). Le fichier `src/data/bsc5.json` en est une conversion compacte : 9 096 étoiles (ascension droite et déclinaison J2000, magnitude V, température estimée d’après le type spectral). Les étoiles plus faibles que la magnitude 6,5 sont générées, en suivant la densité de la Voie lactée.
+
+La Voie lactée vient du **panorama de la Voie lactée de l’ESO** (ESO/S. Brunier, <https://www.eso.org/public/images/eso0932a/>), sous licence [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Le fichier `src/data/voie-lactee-eso.png` en est une version modifiée : réduite à 4096×2048, étoiles atténuées par filtre médian (elles sont redessinées depuis le catalogue), planètes présentes lors de la prise de vue retirées, léger débruitage. **Toute image produite avec la carte en est une adaptation et doit porter le crédit « ESO/S. Brunier »** : le studio l’écrit automatiquement dans les métadonnées PNG (`Copyright`, `Credit`). Pour revenir au modèle procédural, sans crédit requis : `milkyWay.map: false`.
 
 ## Licence
 

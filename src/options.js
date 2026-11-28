@@ -61,6 +61,7 @@ const DEFAULTS = {
     offsetX: 0,
     offsetY: 0,
     nebula: 0.5,
+    map: true,
   },
   camera: {
     mode: 'auto',
@@ -424,6 +425,8 @@ function normalizeOptions(input = {}) {
   merged.milkyWay.offsetX = num(merged.milkyWay.offsetX, 0, -0.5, 0.5);
   merged.milkyWay.offsetY = num(merged.milkyWay.offsetY, 0, -0.5, 0.5);
   merged.milkyWay.nebula = num(merged.milkyWay.nebula, 0.5, 0, 2);
+  // Carte réelle de l’ESO par défaut ; false revient au modèle procédural.
+  merged.milkyWay.map = merged.milkyWay.map !== false && merged.milkyWay.map !== 'false';
   if (!['horizontale', 'verticale', 'diagonale', 'aucune'].includes(merged.milkyWay.align)) {
     merged.milkyWay.align = 'diagonale';
   }
