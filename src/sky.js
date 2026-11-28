@@ -541,6 +541,9 @@ function renderBackground(scene, bw, bh) {
   const mwOut = new Float64Array(4);
   scene.milkyWaySample = mwSample;
   const nCloud = createNoise2D(hash32(`${scene.seed}:clouds`));
+  // Domaine tourné de 21° : le réseau du bruit de valeur n’est plus aligné
+  // sur les axes de l’image, ce qui faisait des nuages en damier.
+  const nCloudRot = (p, q) => nCloud(p * 0.934 - q * 0.358, p * 0.358 + q * 0.934);
   const nAurora = createNoise2D(hash32(`${scene.seed}:aurora`));
   const rngSky = makeRng(hash32(`${scene.seed}:photon-noise`));
 
@@ -615,25 +618,40 @@ function renderBackground(scene, bw, bh) {
         mwLight = clamp01(mwOut[3]);
       }
 
-      // Aurores boréales.
+      // Aurores boréales : rideaux en arc, bord inférieur net et lumineux,
+      // rayons verticaux, vert en bas et pourpre en haut. L’intensité varie
+      // fortement le long de l’arc : des plis brillants et des trouées.
       if (options.aurora.enabled && options.aurora.intensity > 0) {
-        const baseY = horizon - 0.03;
-        const topY = baseY - options.aurora.height * 0.85;
-        if (t < baseY + 0.02 && t > topY - 0.02) {
-          const v = clamp01((baseY - t) / Math.max(0.001, baseY - topY));
-          const u = x / bw;
-          const ray = fbm(nAurora, u * 9 + v * 1.7, v * 2.1 + 3.3, 4) * 0.5 + 0.5;
-          const fine = nAurora(u * 38, v * 3.5) * 0.5 + 0.5;
-          const curtain = Math.pow(clamp01(ray * 0.7 + fine * 0.3), 1.4 * options.aurora.curtain);
-          const fade = Math.pow(1 - v, 1.15) * noiseSmooth(0, 0.12, v) * (1 - noiseSmooth(0.9, 1, v));
-          const amt = curtain * fade * options.aurora.intensity;
-          const mix = clamp01(v * 1.3);
-          const cr = lerp(auroraLow[0], auroraMid[0], mix) * (1 - v * 0.5) + auroraHigh[0] * v * 0.25;
-          const cg = lerp(auroraLow[1], auroraMid[1], mix) * (1 - v * 0.5) + auroraHigh[1] * v * 0.25;
-          const cb = lerp(auroraLow[2], auroraMid[2], mix) * (1 - v * 0.5) + auroraHigh[2] * v * 0.25;
-          r += cr * amt * 0.22 + auroraGlow[0] * amt * 0.03;
-          g += cg * amt * 0.22 + auroraGlow[1] * amt * 0.03;
-          bl += cb * amt * 0.22 + auroraGlow[2] * amt * 0.03;
+        const u = x / bw;
+        const height = options.aurora.height * 0.85;
+        const arcY = horizon - 0.03 - height * 0.18
+          - 0.13 * fbm(nAurora, u * 1.3 + 7.1, 0.5, 2)
+          - 0.045 * Math.sin(u * 3.1 + (scene.seed % 13));
+        const v = (arcY - t) / Math.max(0.001, height);
+        if (v > -0.08 && v < 1.15) {
+          const fold = fbm(nAurora, u * 2.4 + 3.3, 1.1, 3);
+          const big = noiseSmooth(-0.35, 0.45, fold);
+          const shift = 0.35 * fbm(nAurora, u * 3.2 - 4.4, 2.6, 2);
+          // Rayons : bruit à une dimension (le long de l’arc seulement), sinon
+          // le réseau du bruit de valeur dessine un quadrillage.
+          const ru = (u + shift * 0.04) * 46;
+          const rays = 0.45 + 0.55 * (0.6 * nAurora(ru, 9.1) + 0.3 * nAurora(ru * 2.3, 21.7)
+            + 0.1 * nAurora(ru * 5.1, 33.3)) * 0.5 + 0.275;
+          const curtain = Math.pow(clamp01(rays), 1.6 * options.aurora.curtain);
+          const edge = noiseSmooth(-0.05, 0.015, v);
+          const fade = edge * (0.25 + 0.75 * Math.exp(-Math.max(0, v) * 2.6))
+            * (1 - noiseSmooth(0.75, 1.15, v));
+          const amt = big * curtain * fade * options.aurora.intensity;
+          if (amt > 0.0005) {
+            const mix = clamp01(v * 1.6);
+            const top = noiseSmooth(0.45, 1.0, v);
+            const cr = lerp(auroraLow[0], auroraMid[0], mix) * (1 - top) + auroraHigh[0] * top;
+            const cg = lerp(auroraLow[1], auroraMid[1], mix) * (1 - top) + auroraHigh[1] * top;
+            const cb = lerp(auroraLow[2], auroraMid[2], mix) * (1 - top) + auroraHigh[2] * top;
+            r += cr * amt * 0.2 + auroraGlow[0] * amt * 0.03;
+            g += cg * amt * 0.2 + auroraGlow[1] * amt * 0.03;
+            bl += cb * amt * 0.2 + auroraGlow[2] * amt * 0.03;
+          }
         }
       }
 
@@ -648,12 +666,12 @@ function renderBackground(scene, bw, bh) {
           const u = x / bw;
           // Nuages étirés, avec une couche de fond large et des filaments
           // internes : la couverture n’est plus une simple tache floue.
-          const warp = fbm(nCloud, u * 2.2 + 13, t * 3.1 + 5, 3);
+          const warp = fbm(nCloudRot, u * 2.2 + 13, t * 3.1 + 5, 3);
           const uu = u + warp * 0.045;
-          const broad = fbm(nCloud, uu * 2.6 + 7, t * 7.2 + warp * 0.45, 4);
-          const body = fbm(nCloud, uu * 6.2 + broad * 0.6 + 7, t * 15.5 + warp * 0.8, 5);
-          const wisps = ridged(nCloud, uu * 8.4 + 3, t * 18 + 9, 3);
-          const holes = ridged(nCloud, uu * 14 - 5, t * 27 - 2, 2);
+          const broad = fbm(nCloudRot, uu * 2.6 + 7, t * 7.2 + warp * 0.45, 4);
+          const body = fbm(nCloudRot, uu * 6.2 + broad * 0.6 + 7, t * 15.5 + warp * 0.8, 5);
+          const wisps = ridged(nCloudRot, uu * 8.4 + 3, t * 18 + 9, 3);
+          const holes = ridged(nCloudRot, uu * 14 - 5, t * 27 - 2, 2);
           const cov = clamp01(
             broad * 0.34 + body * 0.32 + wisps * 0.2 + holes * 0.12 + 0.3,
           );
@@ -832,13 +850,11 @@ function drawStars(buf, W, H, scene) {
       if (rng.next() > p) continue;
     }
 
-    // Distribution artistique des magnitudes : quelques étoiles brillantes.
-    const u = rng.next();
-    let mag;
-    if (u < 0.012) mag = rng.range(-1.4, 2.0);
-    else if (u < 0.06) mag = rng.range(2.0, 4.0);
-    else if (u < 0.32) mag = rng.range(4.0, 5.5);
-    else mag = rng.range(5.5, limit);
+    // Comptages réels : le nombre d’étoiles plus brillantes que m croît
+    // comme 10^(0.45 m). On tire jusqu’à la profondeur d’une photo
+    // (limite + 2,5) : sur un grand champ, cela ne laisse qu’une poignée
+    // d’étoiles de magnitude < 2, comme dans le vrai ciel.
+    const mag = Math.max(-1.5, limit + 2.5 + Math.log10(Math.max(1e-9, rng.next())) / 0.45);
 
     const flux = Math.pow(10, -0.4 * mag);
     const r = starRadius(flux, starScale) * (0.85 + 0.3 * rng.next());
@@ -850,7 +866,9 @@ function drawStars(buf, W, H, scene) {
     if (px < -4 || py < -4 || px > W + 4 || py > H + 4) continue;
 
     const atmosphere = horizonExtinction(py, H, options.landscape.horizon, col);
-    const amp = (0.06 + 3.2 * flux) * options.stars.brightness * atmosphere.factor;
+    // Réponse compressée, comme un capteur : les étoiles de magnitude 6 à 9
+    // restent des points nets, les plus brillantes ne deviennent pas des disques.
+    const amp = (0.045 + 2.4 * Math.pow(flux, 0.72)) * options.stars.brightness * atmosphere.factor;
     const psfColor = atmosphere.color;
     addGlow(buf, W, H, px, py, r, psfColor, amp);
     if (flux > 0.08) {

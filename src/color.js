@@ -69,14 +69,18 @@ function starColor(kelvin, saturation = 0.8) {
 }
 
 /** Températures par classe spectrale, avec poids réalistes. */
+// Répartition des étoiles VISIBLES (et non de toutes les étoiles de la
+// galaxie, dominées par des naines rouges invisibles à l’œil nu) : les
+// étoiles qu’on voit sont surtout des A blanches et des K orangées, plus
+// des B bleutées très lumineuses.
 const SPECTRAL_TYPES = [
-  { type: 'M', temp: 3200, weight: 0.755 },
-  { type: 'K', temp: 4400, weight: 0.121 },
-  { type: 'G', temp: 5800, weight: 0.078 },
-  { type: 'F', temp: 6800, weight: 0.033 },
-  { type: 'A', temp: 9200, weight: 0.009 },
-  { type: 'B', temp: 16000, weight: 0.003 },
-  { type: 'O', temp: 32000, weight: 0.001 },
+  { type: 'M', temp: 3300, weight: 0.04 },
+  { type: 'K', temp: 4500, weight: 0.3 },
+  { type: 'G', temp: 5800, weight: 0.15 },
+  { type: 'F', temp: 6900, weight: 0.19 },
+  { type: 'A', temp: 9500, weight: 0.22 },
+  { type: 'B', temp: 16000, weight: 0.095 },
+  { type: 'O', temp: 30000, weight: 0.005 },
 ];
 
 function pickSpectralType(rng) {

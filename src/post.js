@@ -228,19 +228,25 @@ function toSRGB(buf, W, H, post, seed = 1) {
         b *= v;
       }
 
-      // Grain : plus visible dans les tons moyens, discret dans les noirs.
+      let er = srgbEncode(clamp01(r));
+      let eg = srgbEncode(clamp01(g));
+      let eb = srgbEncode(clamp01(b));
+
+      // Grain en espace d’affichage, comme sur un capteur : ajouté en lumière
+      // linéaire, l’encodage sRGB l’amplifiait dans les noirs jusqu’à noyer
+      // les étoiles sous une neige colorée.
       if (grain > 0) {
         const n = (rng.next() + rng.next() + rng.next() - 1.5) * 0.9;
-        const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        const mod = grain * (0.35 + 1.65 * Math.sqrt(lum) * (1 - lum * 0.55));
-        r += n * mod;
-        g += n * mod;
-        b += n * mod;
+        const lum = 0.2126 * er + 0.7152 * eg + 0.0722 * eb;
+        const mod = grain * 0.55 * (0.3 + 1.2 * Math.sqrt(lum) * (1 - lum * 0.6));
+        er += n * mod;
+        eg += n * mod;
+        eb += n * mod;
       }
 
-      out[i] = Math.round(srgbEncode(clamp01(r)) * 255);
-      out[i + 1] = Math.round(srgbEncode(clamp01(g)) * 255);
-      out[i + 2] = Math.round(srgbEncode(clamp01(b)) * 255);
+      out[i] = Math.round(clamp01(er) * 255);
+      out[i + 1] = Math.round(clamp01(eg) * 255);
+      out[i + 2] = Math.round(clamp01(eb) * 255);
     }
   }
   return out;

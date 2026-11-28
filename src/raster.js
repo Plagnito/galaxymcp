@@ -81,6 +81,36 @@ function addSegment(buf, width, height, x0, y0, x1, y1, thickness, color, intens
   }
 }
 
+/**
+ * Trait opaque (fusion alpha, et non addition) : pour les silhouettes
+ * sombres. Ajouté avec addSegment, un trait noir ne changeait rien au
+ * pixel, ce qui rendait invisibles troncs, branches, mâts et pieds.
+ */
+function strokeSegment(buf, width, height, x0, y0, x1, y1, thickness, color, alpha = 1) {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const len2 = dx * dx + dy * dy;
+  const half = Math.max(0.5, thickness / 2);
+  const xmin = Math.max(0, Math.floor(Math.min(x0, x1) - half - 1));
+  const xmax = Math.min(width - 1, Math.ceil(Math.max(x0, x1) + half + 1));
+  const ymin = Math.max(0, Math.floor(Math.min(y0, y1) - half - 1));
+  const ymax = Math.min(height - 1, Math.ceil(Math.max(y0, y1) + half + 1));
+  for (let y = ymin; y <= ymax; y++) {
+    for (let x = xmin; x <= xmax; x++) {
+      let t = len2 > 0 ? ((x - x0) * dx + (y - y0) * dy) / len2 : 0;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const d = Math.hypot(x - (x0 + t * dx), y - (y0 + t * dy));
+      if (d > half + 1) continue;
+      const a = (d <= half ? 1 : 1 - (d - half)) * alpha;
+      if (a <= 0) continue;
+      const i = (y * width + x) * 3;
+      buf[i] = buf[i] * (1 - a) + color[0] * a;
+      buf[i + 1] = buf[i + 1] * (1 - a) + color[1] * a;
+      buf[i + 2] = buf[i + 2] * (1 - a) + color[2] * a;
+    }
+  }
+}
+
 function fillPolygon(buf, width, height, points, color, alpha = 1) {
   if (!points || points.length < 3) return;
   let minY = Infinity;
@@ -278,6 +308,7 @@ module.exports = {
   addGlow,
   addSegment,
   fillPolygon,
+  strokeSegment,
   fillCircle,
   fillRect,
   boxBlur,
