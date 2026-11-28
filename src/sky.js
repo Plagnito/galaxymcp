@@ -75,12 +75,15 @@ const TARGET_COORDS = {
 function buildBasis(raDeg, decDeg, rollDeg) {
   const forward = eqVec(raDeg, decDeg);
   const north = [0, 0, 1];
-  let right = normv(cross(north, forward));
+  // On regarde la sphère céleste de l’intérieur : nord en haut, l’est est à
+  // GAUCHE. cross(nord, visée) mettait l’est à droite et dessinait toutes
+  // les constellations en miroir (Bételgeuse à droite d’Orion).
+  let right = normv(cross(forward, north));
   if (!Number.isFinite(right[0]) || Math.hypot(...right) < 1e-6) {
     // Aux pôles : on choisit un axe arbitraire stable.
-    right = normv(cross([1, 0, 0], forward));
+    right = normv(cross(forward, [1, 0, 0]));
   }
-  let up = normv(cross(forward, right));
+  let up = normv(cross(right, forward));
   const r = (rollDeg || 0) * DEG;
   const cr = Math.cos(r);
   const sr = Math.sin(r);
@@ -192,7 +195,7 @@ function resolveCamera(options, rng, moonData) {
     const projector = makeProjector(camera);
     const angle = galacticPlaneAngle(camera, projector, aspect);
     if (angle !== null) {
-      const roll = options.camera.roll + (desired - angle);
+      const roll = options.camera.roll - (desired - angle);
       camera.roll = roll;
       camera.basis = buildBasis(ra, dec, roll);
     }
@@ -716,10 +719,29 @@ function renderBackground(scene, bw, bh) {
 
 /* ------------------------------- étoiles --------------------------------- */
 
+// Températures réelles (K) des étoiles remarquables : Bételgeuse et
+// Antarès sont rouges, Aldébaran et Arcturus orangées, Rigel et le Baudrier
+// d’Orion bleu-blanc. Sans cette table, toutes sortaient du même blanc.
+const STAR_TEMPS = {
+  Bételgeuse: 3600, Antarès: 3500, Aldébaran: 3900, Arcturus: 4300, Pollux: 4700,
+  Dubhe: 4700, Schedar: 4500, Mirach: 3800, Gacrux: 3600, Eltanin: 3900, Hamal: 4500,
+  Enif: 4400, Scheat: 3700, Kochab: 4100, Mirfak: 6350, Capella: 5000, Sargas: 6800,
+  Procyon: 6500, Altaïr: 7700, Deneb: 8500, Canopus: 7400, Sadr: 6100, Alhena: 9300,
+  Rigel: 12100, Bellatrix: 22000, Mintaka: 29500, Alnilam: 27000, Alnitak: 29000,
+  Saiph: 26000, Spica: 22400, Régulus: 12500, Sirius: 9900, Véga: 9600,
+  Acrux: 26000, Mimosa: 27000, Hadar: 25000, Shaula: 25000, Dschubba: 28000,
+  Adhara: 22000, Wezen: 6100, Mirzam: 24000, Elnath: 13000, Castor: 10000,
+  'Rigil Kentaurus': 5800, Menkent: 4900, Izar: 4500, Algol: 13000, Alpheratz: 13800,
+};
+
+
 function starRadius(flux, scale) {
   // Une étoile reste quasi ponctuelle, même en 4K : la taille suit à peine
   // la résolution, comme sur un capteur photo.
-  const base = 0.22 + 0.78 * Math.pow(Math.max(0, flux), 0.24);
+  // Les étoiles brillantes débordent sur plusieurs pixels, comme sur un
+  // capteur : sans cela, Bételgeuse et Rigel n’étaient qu’un point d’un pixel.
+  const f = Math.max(0, flux);
+  const base = 0.3 + 0.5 * Math.pow(f, 0.2) + 1.8 * Math.pow(f, 0.6);
   return Math.max(0.55, base * scale);
 }
 
@@ -896,7 +918,7 @@ function drawStars(buf, W, H, scene) {
       if (px < -10 || py < -10 || px > W + 10 || py > H + 10) continue;
       const flux = Math.pow(10, -0.4 * s.mag);
       const r = starRadius(flux, starScale) * 1.05;
-      const spectral = s.mag < 1.5 ? 9200 : s.mag < 2.5 ? 6800 : 5200;
+      const spectral = STAR_TEMPS[s.name] || (s.mag < 1.5 ? 9200 : s.mag < 2.5 ? 6800 : 5200);
       const col = starColor(spectral, colorSat);
       const atmosphere = horizonExtinction(py, H, options.landscape.horizon, col);
       const amp = (0.05 + 3.3 * flux) * options.stars.brightness * atmosphere.factor;
@@ -904,6 +926,9 @@ function drawStars(buf, W, H, scene) {
       addGlow(buf, W, H, px, py, r, psfColor, amp);
       addGlow(buf, W, H, px, py, r * 0.58, psfColor, amp * 0.28);
       addGlow(buf, W, H, px, py, r * 2.8, psfColor, amp * 0.08 * halo);
+      // Halo doux des étoiles de première grandeur : elles dominent leur
+      // constellation au lieu d’être un point parmi d’autres.
+      if (s.mag < 1.8) addGlow(buf, W, H, px, py, r * 5.5, psfColor, amp * 0.022 * (1.8 - s.mag) * (0.5 + halo));
       if (spikes > 0 && s.mag < 1.7) {
         const len = r * 2.8 * spikes;
         addSegment(buf, W, H, px - len, py, px + len, py, Math.max(0.5, r * 0.22), psfColor, amp * 0.05);

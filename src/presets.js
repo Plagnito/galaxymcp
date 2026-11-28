@@ -97,7 +97,7 @@ const PRESETS = {
     tags: ['hiver', 'constellations', 'forêt'],
     options: {
       palette: 'glaciaire',
-      landscape: { type: 'foret', horizon: 0.8, layers: 2, color: '#05070d' },
+      landscape: { type: 'foret', horizon: 0.8, layers: 2, color: '#05070d', snow: 1 },
       camera: { target: 'orion', fov: 72 },
       constellations: {
         show: ['orion', 'taureau', 'gemeaux', 'grand-chien', 'petit-chien'],
@@ -171,7 +171,7 @@ const PRESETS = {
     tags: ['ville', 'urbain', 'pollution'],
     options: {
       palette: 'magnetique',
-      landscape: { type: 'ville', horizon: 0.7, layers: 2, haze: 0.5 },
+      landscape: { type: 'ville', horizon: 0.68, layers: 2, haze: 0.5, water: true, reflection: 0.6, ripple: 1.8 },
       sky: { lightPollution: 0.9, lightPollutionX: 0.5, glow: 1.1 },
       stars: { density: 0.32, brightness: 0.75 },
       milkyWay: { intensity: 0.12 },

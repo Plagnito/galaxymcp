@@ -154,8 +154,14 @@ function srgbEncode(v) {
 
 function gradeValue(v, post) {
   let d = v;
-  // Contraste autour du gris moyen.
-  d = (d - 0.5) * post.contrast + 0.5;
+  // Contraste en espace perceptuel (gamma 2,2), autour d’un gris moyen.
+  // Appliqué en lumière linéaire autour de 0,5, il ramenait à zéro tout ce
+  // qui est sous 0,5 − 0,5/contraste (0,024 pour 1,05) : c’est-à-dire
+  // presque tout un ciel nocturne, les halos d’étoiles et les reliefs.
+  if (post.contrast !== 1) {
+    const p = Math.pow(Math.max(0, d), 1 / 2.2);
+    d = Math.pow(Math.max(0, (p - 0.45) * post.contrast + 0.45), 2.2);
+  }
   // Gamma de sortie.
   if (post.gamma !== 1) d = Math.pow(Math.max(0, d), 1 / post.gamma);
   // Noirs relevés (lift) : lift > 0 débouche, lift < 0 approfondit.

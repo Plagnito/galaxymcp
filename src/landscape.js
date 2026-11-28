@@ -311,7 +311,8 @@ function drawWater(buf, W, H, scene, waterY, shoreAt) {
         * (1.4 + d * 8) * ripple;
       const sy = waterY - (y - waterY) * 0.94 - 2;
       // Légère diffusion verticale : l’eau n’est jamais un miroir parfait.
-      const spread = 1.2 + (y - waterY) * 0.045;
+      // En ville, les lumières s’étirent en longues traînées verticales.
+      const spread = (1.2 + (y - waterY) * 0.045) * (o.type === 'ville' ? 5 : 1);
       let sr = 0;
       let sg = 0;
       let sb = 0;
@@ -396,42 +397,119 @@ function drawShore(buf, W, H, scene, shoreAt, groundColor) {
 
 /* ------------------------------- éléments -------------------------------- */
 
+/**
+ * Ville : trois rangées d’immeubles (la plus lointaine voilée par la brume
+ * lumineuse), retraits et flèches, grilles de fenêtres allumées étage par
+ * étage, façades éclairées par la rue et feux d’obstacle rouges.
+ */
 function drawCity(buf, W, H, scene, horizonY) {
+  const o = scene.options.landscape;
   const rng = makeRng(hash32(`${scene.seed}:city`));
-  const land = hexToLinear(scene.options.landscape.color);
-  const base = horizonY + H * 0.03;
-  const silhouette = mix3(land, [0.012, 0.014, 0.022], 0.6);
-  fillRect(buf, W, H, 0, base, W, H, silhouette, 1);
+  const land = hexToLinear(o.color);
+  const base = Math.round(horizonY + H * 0.03);
+  const unit = H / 900;
+  const skyRef = sampleSkyBand(buf, W, H, base - H * 0.04, H * 0.1);
+  let skyMean = [0, 0, 0];
+  for (let x = 0; x < W; x++) {
+    for (let c = 0; c < 3; c++) skyMean[c] += skyRef[x * 3 + c] / W;
+  }
   const warm = hexToLinear('#ffc070');
-  const cool = hexToLinear('#9ab8ff');
+  const white = hexToLinear('#fff0d8');
+  const cool = hexToLinear('#b8d0ff');
+  const sodium = hexToLinear('#ff9a40');
+  const red = [1.0, 0.12, 0.06];
 
-  let x = -W * 0.02;
-  while (x < W * 1.02) {
-    const w = rng.range(W * 0.018, W * 0.055);
-    const h = rng.range(H * 0.025, H * 0.17) * (rng.chance(0.12) ? 1.6 : 1);
-    const top = base - h;
-    fillRect(buf, W, H, x, top, x + w, base, silhouette, 1);
-    // Toit / antenne.
-    if (rng.chance(0.3)) {
-      addSegment(buf, W, H, x + w * 0.5, top, x + w * 0.5, top - H * rng.range(0.01, 0.035), Math.max(0.6, W / 1800), silhouette, 1);
-    }
-    // Fenêtres allumées.
-    const cols = Math.max(2, Math.floor(w / (W * 0.008)));
-    const rows = Math.max(2, Math.floor(h / (H * 0.014)));
-    for (let cy = 0; cy < rows; cy++) {
-      for (let cx = 0; cx < cols; cx++) {
-        if (!rng.chance(0.18)) continue;
-        const wx = x + ((cx + 0.5) / cols) * w;
-        const wy = top + ((cy + 0.5) / rows) * h;
-        const col = rng.chance(0.75) ? warm : cool;
-        addGlow(buf, W, H, wx, wy, Math.max(0.7, H * 0.0018), col, rng.range(0.35, 1.1));
+  if (!o.water) fillRect(buf, W, H, 0, base, W, H, mix3(land, [0.01, 0.012, 0.02], 0.6), 1);
+
+  // Façade : plus claire en bas (lumière de la rue), liseré sur l’arête gauche.
+  const facade = (x0, y0, x1, y1, col) => {
+    const xa = Math.max(0, Math.floor(x0));
+    const xb = Math.min(W - 1, Math.ceil(x1) - 1);
+    for (let y = Math.max(0, Math.floor(y0)); y < Math.min(H, Math.ceil(y1)); y++) {
+      const street = Math.exp(-(base - y) / (H * 0.05));
+      for (let x = xa; x <= xb; x++) {
+        const edge = x - xa < Math.max(1, unit) ? 1.5 : 1;
+        const i = (y * W + x) * 3;
+        buf[i] = (col[0] * edge) + sodium[0] * street * 0.012;
+        buf[i + 1] = (col[1] * edge) + sodium[1] * street * 0.012;
+        buf[i + 2] = (col[2] * edge) + sodium[2] * street * 0.012;
       }
     }
-    x += w + rng.range(W * 0.002, W * 0.012);
+  };
+
+  const windows = (x0, y0, x1, y1, scale, dim) => {
+    const fh = Math.max(3, 9 * unit * scale);
+    const cw = Math.max(3, 7 * unit * scale);
+    const ww = Math.max(1, cw * 0.42);
+    const wh = Math.max(1, fh * 0.48);
+    const cols = Math.floor((x1 - x0 - cw * 0.5) / cw);
+    const rows = Math.floor((y1 - y0 - fh * 0.8) / fh);
+    if (cols < 1 || rows < 1) return;
+    const ox = x0 + (x1 - x0 - cols * cw) / 2 + (cw - ww) / 2;
+    // Beaucoup d’immeubles presque éteints, quelques tours de bureaux vives.
+    const busy = rng.chance(0.3) ? rng.range(0.25, 0.45) : rng.range(0.02, 0.16);
+    const tone = rng.chance(0.7) ? warm : rng.chance(0.6) ? white : cool;
+    for (let r = 0; r < rows; r++) {
+      // Étages entiers allumés ou éteints, pas un semis uniforme.
+      const floorLit = rng.chance(0.08) ? 0.8 : rng.chance(0.35) ? 0.01 : busy;
+      for (let c = 0; c < cols; c++) {
+        const wx = ox + c * cw;
+        const wy = y0 + fh * 0.6 + r * fh;
+        if (rng.next() < floorLit) {
+          const col = rng.chance(0.85) ? tone : warm;
+          const amp = rng.range(0.35, 1.0) * dim;
+          fillRect(buf, W, H, wx, wy, wx + ww, wy + wh, scale3(col, amp * 0.38), 1);
+          if (scale > 0.8 && rng.chance(0.15)) addGlow(buf, W, H, wx + ww / 2, wy + wh / 2, ww * 1.4, col, 0.05 * amp);
+        } else {
+          // Vitre éteinte : reflète un peu le ciel.
+          fillRect(buf, W, H, wx, wy, wx + ww, wy + wh, scale3(skyMean, 0.35 * dim), 0.6);
+        }
+      }
+    }
+  };
+
+  const rows = [
+    { scale: 0.55, hMax: 0.13, haze: 0.35, gap: 0.004 },
+    { scale: 0.8, hMax: 0.2, haze: 0.15, gap: 0.008 },
+    { scale: 1.0, hMax: 0.26, haze: 0.0, gap: 0.02 },
+  ];
+  for (const row of rows) {
+    let x = -W * 0.03;
+    const rowBase = base + (row.scale - 1) * H * 0.004;
+    while (x < W * 1.03) {
+      const w = W * rng.range(0.022, 0.06) * row.scale * 1.3;
+      const tall = rng.chance(0.1);
+      const h = H * rng.range(0.035, row.hMax) * (tall ? 1.45 : 1);
+      const top = rowBase - h;
+      const shade = rng.range(0.7, 1.25);
+      const col = mix3(scale3(mix3(land, [0.012, 0.014, 0.024], 0.5), shade), scale3(skyMean, 0.6), row.haze);
+      facade(x, top, x + w, rowBase, col);
+      windows(x, top, x + w, rowBase, row.scale, 1 - row.haze * 0.6);
+      // Retrait au sommet.
+      if (rng.chance(0.35)) {
+        const inset = w * rng.range(0.15, 0.28);
+        const sh = h * rng.range(0.12, 0.3);
+        facade(x + inset, top - sh, x + w - inset, top + 1, col);
+        windows(x + inset, top - sh, x + w - inset, top, row.scale, 1 - row.haze * 0.6);
+        if (tall || rng.chance(0.4)) {
+          const sx = x + w / 2;
+          const sy = top - sh - H * rng.range(0.02, 0.06) * row.scale;
+          strokeSegment(buf, W, H, sx, top - sh, sx, sy, Math.max(1, 1.6 * unit * row.scale), col, 1);
+          addGlow(buf, W, H, sx, sy, Math.max(1, 2.2 * unit), red, 0.9 * (1 - row.haze * 0.5));
+          addGlow(buf, W, H, sx, sy, Math.max(2, 9 * unit), red, 0.06);
+        }
+      } else if (rng.chance(0.3)) {
+        // Réservoirs et cages d’ascenseur sur le toit.
+        const bw = w * rng.range(0.15, 0.3);
+        const bx = x + rng.range(0.1, 0.6) * w;
+        facade(bx, top - h * 0.06, bx + bw, top + 1, col);
+      }
+      x += w + W * rng.range(0, row.gap);
+    }
   }
-  // Halo chaud au-dessus des toits.
-  for (let i = 0; i < 7; i++) {
-    addGlow(buf, W, H, rng.range(0, W), base - H * 0.02, W * 0.08, warm, 0.02);
+  // Lumière de rue qui monte entre les immeubles.
+  for (let i = 0; i < 14; i++) {
+    addGlow(buf, W, H, rng.range(0, W), base - H * 0.01, W * rng.range(0.04, 0.09), sodium, 0.025);
   }
   return base;
 }
@@ -912,36 +990,94 @@ function drawDesert(buf, W, H, scene, horizonY) {
   return groundY + H * 0.03;
 }
 
+/**
+ * Épicéa : étages de branches tombantes qui se chevauchent, plus larges en
+ * bas, pointe fine. Avec de la neige, le dessus de chaque étage est blanchi.
+ */
+function drawSpruce(buf, W, H, x, baseY, h, w, color, rng, snowCol) {
+  strokeSegment(buf, W, H, x, baseY, x, baseY - h * 0.14, Math.max(1, w * 0.12), color, 1);
+  const tiers = Math.max(4, Math.min(16, Math.round(h / Math.max(2, w * 0.34))));
+  const bottom = baseY - h * 0.07;
+  const span = h * 0.88;
+  for (let k = 0; k < tiers; k++) {
+    const t = k / tiers;
+    const ty = bottom - span * t;
+    const tw = w * Math.pow(1 - t, 0.95) * rng.range(0.8, 1.15);
+    const th = (span / tiers) * 1.9;
+    const droop = th * 0.28;
+    const lw = tw * rng.range(0.82, 1.12);
+    const rw = tw * rng.range(0.82, 1.12);
+    fillPolygon(buf, W, H, [
+      [x - lw, ty + droop], [x - lw * 0.55, ty - th * 0.15], [x, ty - th],
+      [x + rw * 0.55, ty - th * 0.15], [x + rw, ty + droop], [x, ty + droop * 0.25],
+    ], color, 1);
+    // Touffes d’aiguilles au bout des branches : bord déchiqueté.
+    if (w > 3) {
+      fillPolygon(buf, W, H, [[x - lw, ty + droop], [x - lw * 1.12, ty + droop * 1.5], [x - lw * 0.8, ty + droop * 0.7]], color, 1);
+      fillPolygon(buf, W, H, [[x + rw, ty + droop], [x + rw * 1.12, ty + droop * 1.5], [x + rw * 0.8, ty + droop * 0.7]], color, 1);
+    }
+    if (snowCol) {
+      fillPolygon(buf, W, H, [
+        [x - lw * 0.88, ty + droop * 0.55], [x, ty - th * 0.82], [x + rw * 0.88, ty + droop * 0.55], [x, ty - th * 0.45],
+      ], snowCol, 0.5);
+    }
+  }
+  strokeSegment(buf, W, H, x, bottom - span, x, baseY - h, Math.max(0.8, w * 0.06), color, 1);
+}
+
 function drawForest(buf, W, H, scene, horizonY) {
+  const o = scene.options.landscape;
   const noise = createNoise2D(hash32(`${scene.seed}:forest`));
   const rng = makeRng(hash32(`${scene.seed}:trees`));
-  const land = hexToLinear(scene.options.landscape.color);
-  const groundY = horizonY + H * 0.03;
-  const baseTop = (x) => groundY + (fbm(noise, (x / W) * 2.6, 1.7, 3) * 0.5 + 0.5) * H * 0.018;
-  fillRect(buf, W, H, 0, groundY, W, H, mix3(land, DARK, 0.5), 1);
-  const tree = (x, baseY, h, spread) => {
-    const layers = 3;
-    for (let l = 0; l < layers; l++) {
-      const t = l / layers;
-      const w = spread * (1 - t * 0.55);
-      const yy = baseY - h * t;
-      fillPolygon(buf, W, H, [
-        [x - w, yy],
-        [x, yy - h * 0.55],
-        [x + w, yy],
-      ], DARK, 1);
-    }
-  };
-  for (let i = 0; i < 160; i++) {
-    const x = rng.range(-W * 0.02, W * 1.02);
-    const baseY = baseTop(x) + rng.range(-H * 0.006, H * 0.02);
-    const h = rng.range(H * 0.015, H * 0.055) * (0.7 + 0.6 * rng.next());
-    tree(x, baseY, h, h * 0.34);
+  const land = hexToLinear(o.color);
+  const groundY = Math.round(horizonY + H * 0.03);
+  const moonAmt = scene.moon ? 0.3 + 0.7 * scene.moon.illumination : 0.2;
+  const skyRef = sampleSkyBand(buf, W, H, groundY, H * 0.12);
+  let skyMean = [0, 0, 0];
+  for (let x = 0; x < W; x++) {
+    for (let c = 0; c < 3; c++) skyMean[c] += skyRef[x * 3 + c] / W;
   }
-  // Grands sapins au premier plan.
-  for (let i = 0; i < 6; i++) {
-    const x = rng.chance(0.5) ? rng.range(0, W * 0.18) : rng.range(W * 0.82, W);
-    tree(x, H * rng.range(0.94, 1.0), H * rng.range(0.16, 0.3), H * 0.05);
+  const snow = o.snow;
+
+  // Sol : neige qui renvoie la lumière du ciel, ou sous-bois sombre.
+  for (let y = groundY; y < H; y++) {
+    const dist = (y - groundY) / Math.max(1, H - groundY);
+    const zw = 1 / (dist + 0.04);
+    for (let x = 0; x < W; x++) {
+      const tex = fbm(noise, (x / W - 0.5) * zw * 1.4, zw * 0.5, 3);
+      const i = (y * W + x) * 3;
+      for (let c = 0; c < 3; c++) {
+        const snowLit = skyRef[x * 3 + c] * (0.55 + 0.35 * (1 - dist)) + [0.02, 0.025, 0.04][c] * moonAmt;
+        const dirt = land[c] * 0.8 + skyRef[x * 3 + c] * 0.06 * (1 - dist);
+        buf[i + c] = lerp(dirt, snowLit, snow) * (0.9 + 0.15 * tex);
+      }
+    }
+  }
+
+  const rowTop = (x, shift) => groundY + shift + (fbm(noise, (x / W) * 2.6 + shift, 1.7, 3) * 0.5 + 0.5) * H * 0.012;
+  const rows = [
+    { n: 230, hMin: 0.012, hMax: 0.035, haze: 0.5, shift: -H * 0.004 },
+    { n: 110, hMin: 0.025, hMax: 0.065, haze: 0.22, shift: H * 0.01 },
+    { n: 26, hMin: 0.06, hMax: 0.13, haze: 0.0, shift: H * 0.03 },
+  ];
+  const dark = mix3(land, DARK, 0.5);
+  for (const row of rows) {
+    const col = mix3(dark, scale3(skyMean, 0.75), row.haze);
+    const snowCol = snow > 0 ? scale3(mix3(skyMean, [0.05, 0.06, 0.09], 0.5), (1.1 + moonAmt) * (1 - row.haze * 0.4)) : null;
+    const items = [];
+    for (let k = 0; k < row.n; k++) {
+      const x = rng.range(-W * 0.02, W * 1.02);
+      items.push({ x, y: rowTop(x, row.shift) + rng.range(-H * 0.004, H * 0.008), h: H * rng.range(row.hMin, row.hMax) });
+    }
+    items.sort((p, q) => p.y - q.y);
+    for (const t of items) drawSpruce(buf, W, H, t.x, t.y, t.h, t.h * rng.range(0.2, 0.28), col, rng, snowCol);
+  }
+  // Grands épicéas au premier plan, sur les bords : ils encadrent le ciel.
+  const snowNear = snow > 0 ? scale3(mix3(skyMean, [0.05, 0.06, 0.09], 0.5), 1.1 + moonAmt) : null;
+  for (let k = 0; k < 6; k++) {
+    const x = rng.chance(0.5) ? rng.range(-W * 0.02, W * 0.16) : rng.range(W * 0.84, W * 1.02);
+    const h = H * rng.range(0.2, 0.36);
+    drawSpruce(buf, W, H, x, H * rng.range(0.96, 1.02), h, h * rng.range(0.2, 0.26), dark, rng, snowNear);
   }
   return H * 0.95;
 }
@@ -991,8 +1127,11 @@ function drawProps(buf, W, H, scene, groundAt, waterY) {
       case 'tente': {
         const w = u * 1.15;
         const h = u * 1.1;
-        fillPolygon(buf, W, H, [[x - w, y], [x, y - h], [x + w, y]], dark, 1);
-        fillPolygon(buf, W, H, [[x - w, y], [x - w * 0.55, y], [x, y - h * 0.78]], scale3(dark, 1.8), 1);
+        // Tente éclairée de l’intérieur : la toile diffuse une lumière chaude,
+        // plus vive au centre, et l’ouverture laisse voir la lampe.
+        fillPolygon(buf, W, H, [[x - w, y], [x, y - h], [x + w, y]], scale3(warmDeep, 0.1), 1);
+        fillPolygon(buf, W, H, [[x - w * 0.62, y], [x, y - h * 0.82], [x + w * 0.62, y]], scale3(warm, 0.13), 1);
+        fillPolygon(buf, W, H, [[x - w * 0.16, y], [x, y - h * 0.45], [x + w * 0.16, y]], scale3(warm, 0.55), 1);
         addGlow(buf, W, H, x, y - h * 0.25, u * 0.42, warm, 0.5);
         addGlow(buf, W, H, x, y - h * 0.22, u * 0.95, warmDeep, 0.1);
         addSegment(buf, W, H, x - w, y, x, y - h, Math.max(0.6, u * 0.02), [0.1, 0.11, 0.16], 0.8);
@@ -1051,6 +1190,16 @@ function drawProps(buf, W, H, scene, groundAt, waterY) {
         fillRect(buf, W, H, x - w, y - h, x + w, y, dark, 1);
         fillPolygon(buf, W, H, [[x - w * 1.15, y - h], [x, y - h - u * 0.7], [x + w * 1.15, y - h]], dark, 1);
         fillRect(buf, W, H, x + w * 0.45, y - h - u * 0.5, x + w * 0.62, y - h - u * 0.05, dark, 1);
+        if (options.landscape.snow > 0) {
+          // Neige sur le toit : elle accroche la lumière du ciel.
+          const snowRoof = scale3([0.07, 0.085, 0.12], 0.6 + 0.6 * options.landscape.snow);
+          fillPolygon(buf, W, H, [
+            [x - w * 1.2, y - h + u * 0.02], [x, y - h - u * 0.74], [x + w * 1.2, y - h + u * 0.02],
+            [x + w * 1.05, y - h - u * 0.06], [x, y - h - u * 0.6], [x - w * 1.05, y - h - u * 0.06],
+          ], snowRoof, 1);
+        }
+        // Planches éclairées par la fenêtre.
+        addGlow(buf, W, H, x - w * 0.35, y - h * 0.5, u * 0.9, scale3(warmDeep, 0.5), 0.05);
         // Fenêtre et porte.
         const wx = x - w * 0.35;
         const wy = y - h * 0.62;
@@ -1210,6 +1359,11 @@ function renderLandscape(buf, W, H, scene) {
   if (type === 'ville') {
     const base = drawCity(buf, W, H, scene, horizonY);
     groundAt = () => base;
+    if (water) {
+      // Quai : la ville se reflète dans l’eau, en traînées verticales.
+      drawWater(buf, W, H, scene, base, null);
+      groundAt = () => base + H * 0.1;
+    }
   } else if (type === 'ruines') {
     const base = drawRuins(buf, W, H, scene, horizonY);
     groundAt = () => base;
