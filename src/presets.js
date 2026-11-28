@@ -521,6 +521,7 @@ const PRESETS = {
         haze: 0.42,
         color: '#06070b',
         detail: 1.1,
+        foreground: 0.8,
       },
       props: [{ type: 'sapins', x: 0.88, scale: 0.75 }],
       post: {

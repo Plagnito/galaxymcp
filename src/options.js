@@ -139,6 +139,7 @@ const DEFAULTS = {
     reflection: 0.6,
     ripple: 1,
     snow: 0,
+    foreground: 0.5,
   },
   props: [],
   post: {
@@ -482,6 +483,7 @@ function normalizeOptions(input = {}) {
   merged.landscape.reflection = num(merged.landscape.reflection, 0.6, 0, 1.5);
   merged.landscape.ripple = num(merged.landscape.ripple, 1, 0, 3);
   merged.landscape.snow = num(merged.landscape.snow, 0, 0, 1);
+  merged.landscape.foreground = num(merged.landscape.foreground, 0.5, 0, 1.5);
   if (['lac', 'ocean'].includes(merged.landscape.type)) merged.landscape.water = true;
 
   merged.props = normalizeProps(merged.props);

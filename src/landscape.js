@@ -389,9 +389,9 @@ function drawShore(buf, W, H, scene, shoreAt, groundColor) {
     const y = shoreAt(x) + rng.range(-H * 0.004, H * 0.012);
     const h = rng.range(H * 0.006, H * 0.022);
     const lean = rng.range(-h * 0.5, h * 0.5);
-    addSegment(buf, W, H, x, y, x + lean, y - h, Math.max(0.7, H * 0.0018), DARK, 0.9);
-    addSegment(buf, W, H, x, y, x + lean * 0.4 - h * 0.35, y - h * 0.75, Math.max(0.6, H * 0.0014), DARK, 0.7);
-    addSegment(buf, W, H, x, y, x + lean * 0.4 + h * 0.3, y - h * 0.65, Math.max(0.6, H * 0.0014), DARK, 0.7);
+    strokeSegment(buf, W, H, x, y, x + lean, y - h, Math.max(0.7, H * 0.0018), DARK, 0.9);
+    strokeSegment(buf, W, H, x, y, x + lean * 0.4 - h * 0.35, y - h * 0.75, Math.max(0.6, H * 0.0014), DARK, 0.7);
+    strokeSegment(buf, W, H, x, y, x + lean * 0.4 + h * 0.3, y - h * 0.65, Math.max(0.6, H * 0.0014), DARK, 0.7);
   }
 }
 
@@ -1082,6 +1082,141 @@ function drawForest(buf, W, H, scene, horizonY) {
   return H * 0.95;
 }
 
+/**
+ * Premier plan éclairé par le ciel : sur une vraie pose longue, le sol
+ * proche n'est jamais un aplat noir. Il reçoit la lumière du ciel (et de la
+ * Lune), montre sa matière en perspective (herbe et roche, ou sable ridé
+ * par le vent), porte des rochers dont le sommet accroche la lumière, et
+ * des brins d'herbe se découpent tout au bord de l'image.
+ * La crête reste en silhouette : l'éclairage monte progressivement.
+ */
+function drawForeground(buf, W, H, scene, topAt, material) {
+  const o = scene.options.landscape;
+  const light = o.foreground;
+  if (!(light > 0)) return;
+  const noise = createNoise2D(hash32(`${scene.seed}:sol-a`));
+  const noise2 = createNoise2D(hash32(`${scene.seed}:sol-b`));
+  const rng = makeRng(hash32(`${scene.seed}:sol-c`));
+  const tops = new Float32Array(W);
+  let minTop = H;
+  for (let x = 0; x < W; x++) {
+    tops[x] = Math.max(0, Math.min(H - 1, topAt(x)));
+    if (tops[x] < minTop) minTop = tops[x];
+  }
+  // Lumière reçue : moyenne du ciel visible au-dessus du relief, plus la Lune.
+  const sky = sampleSkyBand(buf, W, H, minTop - H * 0.02, H * 0.35);
+  const skyMean = [0, 0, 0];
+  for (let x = 0; x < W; x++) for (let c = 0; c < 3; c++) skyMean[c] += sky[x * 3 + c] / W;
+  const moon = scene.moon;
+  const moonAmt = moon ? (0.2 + 0.8 * moon.illumination) : 0;
+  const moonCol = moon ? moon.color : [0, 0, 0];
+  const gl = [0, 1, 2].map((c) => (skyMean[c] * 2.6 + moonCol[c] * 0.05 * moonAmt) * light);
+
+  const sand = material === 'sable';
+  const grassAlb = [0.3, 0.34, 0.26];
+  const rockAlb = [0.46, 0.46, 0.48];
+  const sandAlb = hexToLinear('#b8916c').map((v) => v * 0.85);
+
+  for (let x = 0; x < W; x++) {
+    const ty = tops[x];
+    const span = Math.max(1, H - ty);
+    for (let y = Math.max(0, Math.floor(ty)); y < H; y++) {
+      const t0 = (y - ty) / span;
+      const a = noiseSmooth(0, 0.08, t0);
+      if (a <= 0) continue;
+      // Profondeur calculée sur la ligne de l’image, pas relative à la crête :
+      // sinon la texture épouse le relief en bandes, comme des courbes de niveau.
+      const td = (y - minTop) / Math.max(1, H - minTop);
+      const zw = 1 / (td * 0.92 + 0.08);
+      const xw = (x / W - 0.5) * zw;
+      // Niveau de détail : au loin la texture devient plus fine qu’un pixel et
+      // se replie en bandes ; on la fond progressivement dans sa moyenne.
+      const lod = 1 / (1 + Math.pow(zw / 3.5, 2));
+      let alb;
+      let shade;
+      if (sand) {
+        // Rides de vent : crêtes serrées, un versant éclairé, l'autre à l'ombre.
+        // Rides qui ondulent, se divisent et changent d’orientation.
+        const warp = fbm(noise, xw * 0.5, zw * 0.2, 3);
+        const bend = fbm(noise2, xw * 1.3 + 2, zw * 0.5, 2);
+        const ripple = Math.sin(zw * 38 + xw * (5 + 9 * bend) + warp * 14)
+          * (0.55 + 0.45 * noiseSmooth(-0.3, 0.3, fbm(noise, xw * 2.2 + 9, zw * 0.8, 2)));
+        const lit = 0.45 + (noiseSmooth(-0.2, 0.9, ripple) - 0.45) * lod;
+        const swell = fbm(noise2, xw * 0.35 + 7, zw * 0.12, 3) * (0.3 + 0.7 * lod);
+        alb = sandAlb;
+        shade = (0.72 + 0.32 * lit * (0.4 + 0.6 * t0) + 0.4 * swell) * (0.7 + 0.45 * t0);
+      } else {
+        const patch = fbm(noise, xw * 1.5, zw * 0.5, 4) * (0.35 + 0.65 * lod);
+        const rockMask = noiseSmooth(0.1, 0.32, fbm(noise2, xw * 0.75 + 3, zw * 0.28, 3)) * (0.3 + 0.7 * lod);
+        const grain = noise2(xw * 16 + 1.7, zw * 5.5) * lod;
+        alb = mix3(grassAlb, rockAlb, rockMask);
+        shade = (0.7 + 0.6 * (patch + 0.5)) * (0.85 + 0.2 * grain) * (0.65 + 0.5 * t0);
+      }
+      const i = (y * W + x) * 3;
+      for (let c = 0; c < 3; c++) {
+        const v = gl[c] * alb[c] * shade;
+        buf[i + c] = buf[i + c] * (1 - a) + v * a;
+      }
+    }
+  }
+
+  if (!sand) {
+    // Rochers : plus gros et plus nombreux près de nous.
+    const rocks = [];
+    const count = 16 + Math.floor(rng.range(0, 12));
+    for (let k = 0; k < count; k++) {
+      const t = Math.pow(rng.next(), 0.55);
+      const x = rng.range(-0.02, 1.02) * W;
+      const ty = tops[Math.max(0, Math.min(W - 1, Math.round(x)))];
+      if (t < 0.12) continue;
+      rocks.push({ x, y: ty + t * (H - ty), r: H * (0.004 + 0.075 * t * t) * rng.range(0.6, 1.3), k });
+    }
+    rocks.sort((p, q) => p.y - q.y);
+    for (const rk of rocks) {
+      const pts = [];
+      const cap = [];
+      const N = 16;
+      for (let j = 0; j < N; j++) {
+        const ang = (j / N) * Math.PI * 2;
+        const rad = rk.r * (1 + 0.22 * noise(Math.cos(ang) * 1.3 + rk.k * 3.1, Math.sin(ang) * 1.3));
+        const px = rk.x + Math.cos(ang) * rad * 1.25;
+        let py = rk.y + Math.sin(ang) * rad * 0.7;
+        py = Math.min(py, rk.y + rk.r * 0.18);
+        pts.push([px, py]);
+        if (Math.sin(ang) < 0.05) cap.push([rk.x + Math.cos(ang) * rad * 1.1, rk.y + Math.sin(ang) * rad * 0.62 - rk.r * 0.05]);
+      }
+      // Ombre de contact, corps à l'ombre, puis sommet éclairé par le ciel.
+      fillPolygon(buf, W, H, pts.map(([px, py]) => [px + rk.r * 0.15, py + rk.r * 0.12]), [0, 0, 0], 0.45);
+      fillPolygon(buf, W, H, pts, scale3(mix3(gl, [0, 0, 0], 0), 0.12), 1);
+      // Modelé : couches de plus en plus petites et claires vers le haut, comme
+      // une pierre arrondie éclairée par le ciel au-dessus d’elle.
+      if (cap.length > 2) {
+        for (let layer = 0; layer < 4; layer++) {
+          const f = 1 - layer * 0.2;
+          const lift = layer * rk.r * 0.08;
+          const poly = cap.map(([px, py]) => [rk.x + (px - rk.x) * f, rk.y - lift + (py - rk.y) * f]);
+          fillPolygon(buf, W, H, poly, scale3(gl, rockAlb[1] * (0.45 + layer * 0.35)), 0.85);
+        }
+      }
+    }
+    // Brins d'herbe en silhouette au bord de l'image, pointes à peine éclairées.
+    const blades = Math.round(W / 2.2);
+    const dark = scale3(gl, 0.05);
+    const tip = scale3(gl, 0.35);
+    for (let k = 0; k < blades; k++) {
+      const x = rng.range(-0.01, 1.01) * W;
+      const by = H * rng.range(0.955, 1.01);
+      const h = H * rng.range(0.012, 0.055) * (0.6 + 0.4 * (noise(x / W * 9, 4.4) + 0.5));
+      const lean = rng.range(-0.45, 0.45) * h;
+      const mx = x + lean * 0.35;
+      const my = by - h * 0.55;
+      const w0 = Math.max(0.7, H * 0.0016);
+      strokeSegment(buf, W, H, x, by, mx, my, w0, dark, 1);
+      strokeSegment(buf, W, H, mx, my, x + lean, by - h, w0 * 0.7, tip, 0.8);
+    }
+  }
+}
+
 function drawMist(buf, W, H, scene, horizonY, strength) {
   if (strength <= 0) return;
   const n = createNoise2D(hash32(`${scene.seed}:mist`));
@@ -1175,12 +1310,7 @@ function drawProps(buf, W, H, scene, groundAt, waterY) {
           const tx = x + (i - (count - 1) / 2) * u * 0.42 + rng.range(-u * 0.1, u * 0.1);
           const th = u * rng.range(1.3, 2.4);
           const ty = y + rng.range(-u * 0.05, u * 0.05);
-          for (let l = 0; l < 3; l++) {
-            const t = l / 3;
-            const w = u * 0.34 * (1 - t * 0.55);
-            fillPolygon(buf, W, H, [[tx - w, ty - th * t], [tx, ty - th * (t + 0.45)], [tx + w, ty - th * t]], dark, 1);
-          }
-          strokeSegment(buf, W, H, tx, ty, tx, ty - th * 0.2, Math.max(1, u * 0.05), dark, 1);
+          drawSpruce(buf, W, H, tx, ty, th, th * 0.24, dark, rng, null);
         }
         break;
       }
@@ -1396,6 +1526,7 @@ function renderLandscape(buf, W, H, scene) {
       drawWater(buf, W, H, scene, waterY, type === 'lac' ? shoreAt : null);
       if (type === 'lac') {
         drawShore(buf, W, H, scene, shoreAt, DARK);
+        drawForeground(buf, W, H, scene, shoreAt, 'herbe');
         groundAt = (nx) => shoreAt(nx * W);
       } else {
         groundAt = () => waterY + H * 0.16;
@@ -1416,6 +1547,7 @@ function renderLandscape(buf, W, H, scene) {
     }
     if (type !== 'lac' && type !== 'ocean') {
       groundAt = ridgeGround;
+      drawForeground(buf, W, H, scene, ridgeGround, kind === 'dunes' ? 'sable' : 'herbe');
     }
   }
 

@@ -137,6 +137,7 @@ La source de vérité est `catalog()` dans `src/options.js`, exposée par `list_
 - `constellations` : figures, lignes, étiquettes, couleur.
 - `moon`, `planets`, `meteors`, `satellites`, `aurora` : corps et phénomènes.
 - `clouds`, `landscape`, `props` : nuages, relief, eau, arbres, silhouettes.
+  `landscape.foreground` (0 à 1,5) éclaire le premier plan par la lumière du ciel (herbe et rochers, ou sable ridé) ; `landscape.snow` (0 à 1) enneige le sol et les arbres d’une forêt.
 - `post` : exposition, contraste, température, bloom, halation, grain, vignettage, tonemap ACES…
 - `labels`, `frame`, `output`, `metadata`.
 
