@@ -5,7 +5,7 @@ Serveur **MCP** et studio local qui génèrent des nuits étoilées procédurale
 - **Zéro dépendance npm** : Node.js ≥ 18 suffit (CommonJS, `node:*` uniquement).
 - **Sortie PNG / APNG** encodée en JavaScript pur, avec métadonnées `tEXt` reproductibles.
 - **Trois façades, une seule logique** : MCP stdio, CLI et atelier web consomment les mêmes outils (`src/tools.js`).
-- **Réellement configurable** : 27 presets, catalogue d’options documenté, recettes JSON et graines déterministes.
+- **Réellement configurable** : 28 presets, catalogue d’options documenté, recettes JSON et graines déterministes.
 - Aucun appel réseau, aucun modèle d’image externe : tout est calculé localement.
 
 > ⚠️ Le rendu est une composition d’art génératif, pas une simulation astrophysique complète. Les éphémérides (Lune, crépuscules, planètes, centre galactique) sont calculées ; l’apparence des nébuleuses, du relief et de la lumière est artistique.
@@ -96,7 +96,7 @@ node src/cli.js tools
 
 La Voie lactée est calculée en coordonnées galactiques réelles (`src/milkyway.js`) : disque d’étoiles épaissi vers le centre, bulbe du Sagittaire, nuages d’étoiles aux positions connues (Sagittaire, Écu, Cygne, Carène), poussière turbulente plus fine que le disque qui creuse la grande faille et rougit ses bords, nuages sombres d’Ophiuchus et nébuleuses H-alpha (Lagune, Carène, Amérique du Nord…). Tout le bruit est échantillonné sur la sphère, donc isotrope. Les étoiles suivent la même carte : des centaines de milliers d’étoiles faibles peuplent les nuages et désertent les bandes sombres, ce qui donne le grain d’une pose longue.
 
-Le preset `photo-realiste` vise le rendu le plus naturel : ciel sombre, pollution lumineuse quasi nulle, Voie lactée peu saturée et structurée, étoiles fines sans croisillons, airglow discret, relief brumeux et post-traitement léger (peu de bloom, grain photo et vignettage modérés).
+Le preset `photo-realiste` montre le ciel seul, comme une pose sur monture équatoriale ; `photo-realiste-montagnes` place la même nuit au-dessus d’une chaîne de montagnes. Tous deux visent le rendu le plus naturel : ciel sombre, pollution lumineuse quasi nulle, Voie lactée peu saturée et structurée, étoiles fines sans croisillons, airglow discret, relief brumeux et post-traitement léger (peu de bloom, grain photo et vignettage modérés).
 
 ```bash
 node src/cli.js night photo-realiste --seed 7 --resolution 4k
@@ -188,10 +188,11 @@ src/
   cli.js          CLI et commande studio
   studio.js       serveur HTTP local et API JSON
   options.js      normalisation, catalogue, recettes, parseur d’assignations
-  presets.js      27 presets
+  presets.js      28 presets
   render.js       orchestration du rendu et métadonnées
   sky.js          ciel, étoiles, Lune, planètes, météores, aurores…
   milkyway.js     Voie lactée en coordonnées galactiques (disque, bulbe, poussière)
+  data/bsc5.json  Yale Bright Star Catalogue (9 096 étoiles réelles)
   landscape.js    relief, eau, silhouettes
   post.js         post-traitement et conversion sRGB
   raster.js       buffer linéaire, dessin, mise à l’échelle
@@ -207,6 +208,10 @@ scripts/          smoke, démo, aperçu
 ```
 
 Les outils futurs doivent consommer `catalog` et `parseOptionAssignment()` depuis `src/options.js` plutôt que de recréer le schéma d’options.
+
+## Données
+
+Les étoiles visibles à l’œil nu viennent du **Yale Bright Star Catalogue, 5e édition** (D. Hoffleit et W. H. Warren, 1991), distribué par le Harvard-Smithsonian Center for Astrophysics (<http://tdc-www.harvard.edu/catalogs/bsc5.html>). Le fichier `src/data/bsc5.json` en est une conversion compacte : 9 096 étoiles (ascension droite et déclinaison J2000, magnitude V, température estimée d’après le type spectral). Les étoiles plus faibles que la magnitude 6,5 sont générées, en suivant la densité de la Voie lactée.
 
 ## Licence
 

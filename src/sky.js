@@ -21,6 +21,12 @@ const {
 const { createNoise2D, createNoise3D, fbm, ridged, smoothstep: noiseSmooth } = require('./noise');
 const { makeRng, hash32 } = require('./rng');
 const { createMilkyWay } = require('./milkyway');
+// Yale Bright Star Catalogue : les 9 096 étoiles visibles à l’œil nu, à leur
+// vraie position, avec magnitude et température (voir src/data/bsc5.json).
+const BSC = require('./data/bsc5.json').stars;
+// Au-delà de cette magnitude, le catalogue s’arrête : les étoiles plus
+// faibles sont tirées au hasard, en suivant la densité de la Voie lactée.
+const BSC_LIMIT = 6.5;
 const {
   CONSTELLATIONS, constellationStars, constellationCenter, getConstellation,
   selectConstellations,
@@ -360,18 +366,13 @@ function buildScene(options, frame) {
   }
   scene.constellations = constellations;
 
-  // Toutes les étoiles brillantes du catalogue, à leur vraie position, même
-  // sans tracé de constellation : Antarès dans sa nébuleuse, Véga, Altaïr…
-  const seenStars = new Set();
+  // Le vrai ciel : toutes les étoiles du catalogue dans le champ, à leur
+  // position pour cette date et ce lieu (Antarès dans sa nébuleuse, Véga…).
   scene.catalogStars = [];
-  for (const c of Object.values(CONSTELLATIONS)) {
-    for (const st of constellationStars(c)) {
-      if (seenStars.has(st.name)) continue;
-      seenStars.add(st.name);
-      const pr = projector.project(eqVec(st.ra, st.dec));
-      if (!pr) continue;
-      scene.catalogStars.push({ ...st, x: pr.x, y: pr.y, visible: true });
-    }
+  for (const [ra, dec, mag, temp] of BSC) {
+    const pr = projector.project(eqVec(ra, dec));
+    if (!pr || pr.x < -0.02 || pr.x > 1.02 || pr.y < -0.02 || pr.y > 1.02) continue;
+    scene.catalogStars.push({ x: pr.x, y: pr.y, mag, temp, visible: true });
   }
 
   /* ------------------------------ Météores ------------------------------- */
@@ -733,20 +734,6 @@ function renderBackground(scene, bw, bh) {
 
 /* ------------------------------- étoiles --------------------------------- */
 
-// Températures réelles (K) des étoiles remarquables : Bételgeuse et
-// Antarès sont rouges, Aldébaran et Arcturus orangées, Rigel et le Baudrier
-// d’Orion bleu-blanc. Sans cette table, toutes sortaient du même blanc.
-const STAR_TEMPS = {
-  Bételgeuse: 3600, Antarès: 3500, Aldébaran: 3900, Arcturus: 4300, Pollux: 4700,
-  Dubhe: 4700, Schedar: 4500, Mirach: 3800, Gacrux: 3600, Eltanin: 3900, Hamal: 4500,
-  Enif: 4400, Scheat: 3700, Kochab: 4100, Mirfak: 6350, Capella: 5000, Sargas: 6800,
-  Procyon: 6500, Altaïr: 7700, Deneb: 8500, Canopus: 7400, Sadr: 6100, Alhena: 9300,
-  Rigel: 12100, Bellatrix: 22000, Mintaka: 29500, Alnilam: 27000, Alnitak: 29000,
-  Saiph: 26000, Spica: 22400, Régulus: 12500, Sirius: 9900, Véga: 9600,
-  Acrux: 26000, Mimosa: 27000, Hadar: 25000, Shaula: 25000, Dschubba: 28000,
-  Adhara: 22000, Wezen: 6100, Mirzam: 24000, Elnath: 13000, Castor: 10000,
-  'Rigil Kentaurus': 5800, Menkent: 4900, Izar: 4500, Algol: 13000, Alpheratz: 13800,
-};
 
 
 function starRadius(flux, scale) {
@@ -893,7 +880,10 @@ function drawStars(buf, W, H, scene) {
     // comme 10^(0.45 m). On tire jusqu’à la profondeur d’une photo
     // (limite + 2,5) : sur un grand champ, cela ne laisse qu’une poignée
     // d’étoiles de magnitude < 2, comme dans le vrai ciel.
-    const mag = Math.max(-1.5, limit + 2.5 + Math.log10(Math.max(1e-9, rng.next())) / 0.45);
+    // Seules les étoiles plus faibles que le catalogue sont inventées.
+    const deep = Math.max(BSC_LIMIT + 0.5, limit + 2.5);
+    const lo = Math.pow(10, 0.45 * (BSC_LIMIT - deep));
+    const mag = deep + Math.log10(lo + (1 - lo) * rng.next()) / 0.45;
 
     const flux = Math.pow(10, -0.4 * mag);
     const r = starRadius(flux, starScale) * (0.85 + 0.3 * rng.next());
@@ -935,10 +925,11 @@ function drawStars(buf, W, H, scene) {
       if (px < -10 || py < -10 || px > W + 10 || py > H + 10) continue;
       const flux = Math.pow(10, -0.4 * s.mag);
       const r = starRadius(flux, starScale) * 1.05;
-      const spectral = STAR_TEMPS[s.name] || (s.mag < 1.5 ? 9200 : s.mag < 2.5 ? 6800 : 5200);
-      const col = starColor(spectral, colorSat);
+      const col = starColor(s.temp, colorSat);
       const atmosphere = horizonExtinction(py, H, options.landscape.horizon, col);
-      const amp = (0.05 + 3.3 * flux) * options.stars.brightness * atmosphere.factor;
+      // Même réponse que le champ tiré au hasard : aucune rupture entre les
+      // étoiles du catalogue et les plus faibles.
+      const amp = (0.045 + 2.4 * Math.pow(flux, 0.72)) * options.stars.brightness * atmosphere.factor;
       const psfColor = atmosphere.color;
       addGlow(buf, W, H, px, py, r, psfColor, amp);
       addGlow(buf, W, H, px, py, r * 0.58, psfColor, amp * 0.28);
