@@ -128,16 +128,20 @@ node src/cli.js studio --port 4780
 
 Ouvrir <http://127.0.0.1:4780>. L’interface propose un onglet par outil de rendu, des formulaires générés depuis les schémas MCP, un aperçu, le JSON structuré et la gestion des fichiers (archiver/restaurer). Le serveur n’écoute que `127.0.0.1` par défaut.
 
+La page ouvre une session dans le navigateur. Les autres sites sont refusés, et le studio ne lit et n’écrit que dans le dossier de sortie. La CLI et le MCP gardent leurs chemins libres.
+
+Pour appeler l’API depuis un script, définir `GALAXIE_STUDIO_TOKEN` (au moins 16 caractères) avant de lancer le studio, puis envoyer `Authorization: Bearer <jeton>`.
+
 API JSON :
 
-- `GET /api/health` — état du serveur.
+- `GET /api/health` — état du serveur, sans session.
 - `GET /api/options` — `catalog`, `options`, `tools`.
 - `POST /api/generate` — `{ "tool": "generate_night", "arguments": { ... } }`.
 - `GET /api/outputs?offset=0&limit=30` — fichiers générés.
 - `POST /api/outputs` — `{ "action": "archive" | "restore", "file_id": "…" }`.
 - `GET /image/<nom.png>` — sert un fichier du dossier de sortie (protection contre les traversées de chemin).
 
-Le studio est un outil de travail local, pas un service public : ne l’exposez pas sur Internet sans authentification.
+`--host 0.0.0.0` ouvre le studio au réseau local et exige `GALAXIE_STUDIO_TOKEN` : le navigateur le demande comme mot de passe, avec un nom d’utilisateur quelconque. L’échange n’est pas chiffré et le studio reste un outil de travail, pas un service public : ne l’exposez pas sur Internet.
 
 ## Options et recettes
 

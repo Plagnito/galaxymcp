@@ -151,7 +151,7 @@ check('studio : une URL mal formée reçoit 400 et le serveur répond encore', a
       child.stdout.on('data', (chunk) => resolve(Number(/port (\d+)/.exec(chunk)[1])));
       child.once('close', () => reject(new Error('studio non démarré')));
     });
-    for (const [target, host] of [['//', '127.0.0.1'], ['http://[', '127.0.0.1'], ['/image/%E0%A4%A', '127.0.0.1']]) {
+    for (const [target, host] of [['//', '127.0.0.1'], ['http://[', '127.0.0.1']]) {
       assert.match(await rawRequest(port, [`GET ${target} HTTP/1.1`, `Host: ${host}`]), /^HTTP\/1\.1 400 /, target);
     }
     assert.match(await rawRequest(port, ['GET / HTTP/1.1', 'Host: [']), /^HTTP\/1\.1 [24]\d\d /, 'Host mal formé');
@@ -159,6 +159,128 @@ check('studio : une URL mal formée reçoit 400 et le serveur répond encore', a
   } finally {
     child.kill();
   }
+});
+
+/** Lance le studio sur un dossier jetable et donne une fonction d'appel qui rend { status, headers, body }. */
+async function withStudio(options, run) {
+  const http = require('node:http');
+  const { startStudio } = require('../src/studio');
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'galaxie-studio-')));
+  const output = path.join(base, 'output');
+  fs.mkdirSync(output);
+  const before = process.env.GALAXIE_OUTPUT_DIR;
+  process.env.GALAXIE_OUTPUT_DIR = output;
+  let studio;
+  try {
+    studio = await startStudio({ port: 0, ...options });
+    const call = (target, { method = 'GET', headers = {}, body } = {}) => new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: studio.port, path: target, method, agent: false, headers }, (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+      });
+      req.on('error', reject);
+      req.end(body === undefined ? undefined : JSON.stringify(body));
+    });
+    await run({ call, base, output, port: studio.port, studio });
+  } finally {
+    if (studio) await studio.close();
+    if (before === undefined) delete process.env.GALAXIE_OUTPUT_DIR; else process.env.GALAXIE_OUTPUT_DIR = before;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+}
+
+/** Ce que fait le navigateur en ouvrant la page : il garde le cookie de session. */
+const openPage = async (call) => ({ Cookie: String((await call('/')).headers['set-cookie']).split(';')[0] });
+const TINY = { resolution: 'custom', width: 64, height: 64, supersample: 1, seed: 1 };
+
+check('studio : un autre site ne peut ni lire ni piloter', () => withStudio({}, async ({ call, port, output }) => {
+  const session = await openPage(call);
+  const generate = (headers) => call('/api/generate', { method: 'POST', headers: { ...session, ...headers }, body: { tool: 'list_catalog', arguments: {} } });
+  for (const headers of [
+    { Origin: 'https://evil.example' }, { Origin: 'null' }, { Origin: 'http://127.0.0.1:1' },
+    { Host: `evil.example:${port}`, Origin: `http://evil.example:${port}` }, { Host: '127.0.0.1.evil.example' },
+    { 'Sec-Fetch-Site': 'cross-site' }, { 'Sec-Fetch-Site': 'same-site' },
+  ]) {
+    const reply = await generate(headers);
+    assert.equal(reply.status, 403, JSON.stringify(headers));
+    assert.equal(reply.headers['access-control-allow-origin'], undefined);
+  }
+  assert.equal((await call('/', { headers: { Host: 'evil.example' } })).status, 403);
+  assert.equal((await generate({ Cookie: '' })).status, 401, 'sans session');
+  assert.equal((await call('/api/outputs', {})).status, 401, 'lecture sans session');
+
+  const own = await generate({ Origin: `http://127.0.0.1:${port}`, 'Sec-Fetch-Site': 'same-origin' });
+  assert.equal(own.status, 200, own.body.toString().slice(0, 200));
+  assert.equal(own.headers['access-control-allow-origin'], undefined);
+  assert.equal((await generate({ Host: `localhost:${port}`, Origin: `http://localhost:${port}` })).status, 200);
+  assert.equal((await call('/', { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 200, 'un lien vers la page');
+  assert.match(String((await call('/')).headers['set-cookie']), /HttpOnly.*SameSite=Strict/);
+
+  fs.writeFileSync(path.join(output, 'a.png'), 'x');
+  assert.equal((await call('/image/a.png')).status, 401);
+  assert.equal((await call('/image/a.png', { headers: session })).status, 200);
+  assert.equal((await call('/image/%E0%A4%A', { headers: session })).status, 400);
+}));
+
+check('studio : les chemins reçus restent dans le dossier de sortie', () => withStudio({}, async ({ call, base, output }) => {
+  const session = await openPage(call);
+  const outside = path.join(base, 'ailleurs');
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, 'secret.png'), 'secret');
+  const link = path.join(output, 'lien');
+  fs.symlinkSync(outside, link, 'junction');
+  const run = async (tool, args) => {
+    const reply = await call('/api/generate', { method: 'POST', headers: session, body: { tool, arguments: args } });
+    return { status: reply.status, body: JSON.parse(reply.body) };
+  };
+  for (const folder of [outside, '../ailleurs', link, path.join(link, 'neuf'), [outside], '\\\\serveur.invalid\\partage']) {
+    assert.equal((await run('generate_night', { ...TINY, output_dir: folder })).status, 403, String(folder));
+  }
+  for (const files of [[path.join(outside, 'secret.png')], [[path.join(outside, 'secret.png')]], path.join(outside, 'secret.png'), ['lien/secret.png']]) {
+    assert.equal((await run('create_contact_sheet', { files })).status, 403, JSON.stringify(files));
+    assert.equal((await run('export_gallery_html', { files })).status, 403, JSON.stringify(files));
+  }
+  const manage = await call('/api/outputs', { method: 'POST', headers: session, body: { action: 'list', output_dir: outside } });
+  assert.equal(manage.status, 403);
+  assert.deepEqual(fs.readdirSync(outside), ['secret.png']);
+  assert.equal((await call('/image/lien/secret.png', { headers: session })).status, 403);
+
+  for (const args of [TINY, { ...TINY, output_dir: output }, { ...TINY, output_dir: path.join(output, 'nuits') }]) {
+    const made = await run('generate_night', args);
+    assert.equal(made.status, 200, JSON.stringify(made.body).slice(0, 200));
+    assert.ok(fs.existsSync(made.body.structuredContent.saved.path));
+  }
+}));
+
+check('studio : tout champ de fichier des outils est confiné', () => {
+  const { PATH_FIELDS } = require('../src/studio-guard');
+  const names = new Set(TOOLS.flatMap((tool) => Object.entries(tool.inputSchema.properties)
+    .filter(([name, schema]) => /file|dir|path/i.test(name) || /chemin|dossier|fichier/i.test(JSON.stringify(schema))).map(([name]) => name)));
+  // Ces champs parlent de fichiers sans en désigner un par son chemin.
+  for (const name of ['file_id', 'file_ids', 'path', 'name', 'format', 'save', 'overwrite', 'include_html', 'limit', 'offset', 'action']) names.delete(name);
+  assert.deepEqual([...names].sort(), [...PATH_FIELDS].sort());
+});
+
+check('studio : ouvrir au réseau exige un jeton', async () => {
+  const { startStudio } = require('../src/studio');
+  for (const token of [undefined, 'trop-court']) {
+    await assert.rejects(async () => {
+      const studio = await startStudio({ port: 0, host: '0.0.0.0', token });
+      await studio.close();
+    }, /GALAXIE_STUDIO_TOKEN/);
+  }
+  const token = 'jeton-de-test-0123456789';
+  await withStudio({ host: '0.0.0.0', token }, async ({ call }) => {
+    const page = await call('/');
+    assert.equal(page.status, 401);
+    assert.equal(page.headers['set-cookie'], undefined, 'la page ne donne pas de session sans jeton');
+    assert.match(page.headers['www-authenticate'], /^Basic /);
+    const basic = { Authorization: `Basic ${Buffer.from(`studio:${token}`).toString('base64')}` };
+    assert.equal((await call('/', { headers: basic })).status, 200);
+    assert.equal((await call('/api/outputs', { headers: { Authorization: `Bearer ${token}` } })).status, 200);
+    assert.equal((await call('/api/outputs', { headers: { Authorization: `Bearer ${token}x` } })).status, 401);
+  });
 });
 
 (async () => {
