@@ -63,7 +63,7 @@ function readBody(req, limitBytes = 2 * 1024 * 1024) {
 async function api(req, res, url) {
   const route = url.pathname;
   if (route === '/api/health' && req.method === 'GET') {
-    return json(res, 200, { ok: true, name: 'Galaxie Studio', version: '1.0.0' });
+    return json(res, 200, { ok: true, name: 'Galaxie Studio', version: require('../package.json').version });
   }
 
   if (route === '/api/options' && req.method === 'GET') {
