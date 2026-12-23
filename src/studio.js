@@ -113,7 +113,13 @@ function image(req, res, url) {
     res.writeHead(405).end();
     return;
   }
-  const requested = decodeURIComponent(url.pathname.slice('/image/'.length));
+  let requested;
+  try {
+    requested = decodeURIComponent(url.pathname.slice('/image/'.length));
+  } catch {
+    res.writeHead(400).end('Adresse invalide');
+    return;
+  }
   const base = path.resolve(outputDirectory());
   const target = path.resolve(base, requested);
   // Interdit toute sortie du dossier output/
@@ -132,7 +138,8 @@ function image(req, res, url) {
     'Cache-Control': 'no-store',
   });
   if (req.method === 'HEAD') return res.end();
-  fs.createReadStream(target).pipe(res);
+  // Un fichier disparu entre-temps ne doit pas arrêter le studio.
+  fs.createReadStream(target).on('error', () => res.destroy()).pipe(res);
 }
 
 function staticFile(res, url) {
@@ -150,12 +157,19 @@ function staticFile(res, url) {
     'Content-Type': MIME[path.extname(target)] || 'application/octet-stream',
     'Cache-Control': 'no-store',
   });
-  fs.createReadStream(target).pipe(res);
+  // Un fichier disparu entre-temps ne doit pas arrêter le studio.
+  fs.createReadStream(target).on('error', () => res.destroy()).pipe(res);
 }
 
 function createServer() {
   return http.createServer((req, res) => {
-    const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    let url;
+    try {
+      // Base fixe : l’en-tête Host vient du client et peut lui aussi être mal formé.
+      url = new URL(req.url || '/', 'http://127.0.0.1');
+    } catch {
+      return json(res, 400, { error: 'Adresse invalide.' });
+    }
     (async () => {
       try {
         if (url.pathname.startsWith('/api/')) return await api(req, res, url);

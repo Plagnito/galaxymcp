@@ -5,6 +5,9 @@
 
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { catalog, deepMerge, normalizeOptions, parseOptionAssignment, recipeOf } = require('../src/options');
 const { renderImage, renderVariations } = require('../src/render');
 const { decodePNG, readPNGSize } = require('../src/png');
@@ -122,6 +125,40 @@ check('protocole JSON-RPC', async () => {
   assert.equal(call.result.isError, false);
   const unknown = await handleRequest({ jsonrpc: '2.0', id: 4, method: 'nope' });
   assert.equal(unknown.error.code, -32601);
+});
+
+/* --------------------------------- studio web --------------------------------- */
+
+/** Requête écrite à la main : fetch refuserait ces cibles et ces en-têtes. Rend la réponse brute. */
+function rawRequest(port, lines) {
+  return new Promise((resolve) => {
+    let answer = '';
+    const socket = require('node:net').connect(port, '127.0.0.1', () => socket.write(`${lines.join('\r\n')}\r\nConnection: close\r\n\r\n`));
+    socket.on('data', (chunk) => { answer += chunk; });
+    socket.on('error', () => {});
+    socket.on('close', () => resolve(answer));
+  });
+}
+
+check('studio : une URL mal formée reçoit 400 et le serveur répond encore', async () => {
+  // Dans un processus à part : la panne arrête tout le processus.
+  const { spawn } = require('node:child_process');
+  const child = spawn(process.execPath, ['-e',
+    "require('./src/studio').startStudio({ port: 0 }).then((s) => console.log('port ' + s.port))"],
+  { cwd: path.join(__dirname, '..'), stdio: ['ignore', 'pipe', 'ignore'] });
+  try {
+    const port = await new Promise((resolve, reject) => {
+      child.stdout.on('data', (chunk) => resolve(Number(/port (\d+)/.exec(chunk)[1])));
+      child.once('close', () => reject(new Error('studio non démarré')));
+    });
+    for (const [target, host] of [['//', '127.0.0.1'], ['http://[', '127.0.0.1'], ['/image/%E0%A4%A', '127.0.0.1']]) {
+      assert.match(await rawRequest(port, [`GET ${target} HTTP/1.1`, `Host: ${host}`]), /^HTTP\/1\.1 400 /, target);
+    }
+    assert.match(await rawRequest(port, ['GET / HTTP/1.1', 'Host: [']), /^HTTP\/1\.1 [24]\d\d /, 'Host mal formé');
+    assert.match(await rawRequest(port, ['GET /api/health HTTP/1.1', 'Host: 127.0.0.1']), /^HTTP\/1\.1 200 /);
+  } finally {
+    child.kill();
+  }
 });
 
 (async () => {
