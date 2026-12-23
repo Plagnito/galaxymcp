@@ -38,6 +38,7 @@ const USAGE = [
   '  options [préfixe]         Documente les options et leurs valeurs.',
   '  tools                     Liste les outils MCP et leurs paramètres.',
   '  studio [--port N]         Lance l’atelier web local.',
+  '         [--host 0.0.0.0]   L’ouvre au réseau ; exige GALAXIE_STUDIO_TOKEN.',
   '  help                      Cette aide.',
   '',
   'Options générales :',

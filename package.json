@@ -1,6 +1,6 @@
 {
   "name": "@plagnito/galaxymcp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Serveur MCP et studio de nuits étoilées réalistes : vraie Voie lactée (ESO), vraies étoiles (Yale BSC), aurores, Lune, paysages et post-traitement photographique. Zéro dépendance.",
   "main": "src/index.js",
   "author": "Plagnito",

@@ -10,6 +10,7 @@ const http = require('node:http');
 const path = require('node:path');
 const { callTool, TOOLS } = require('./tools');
 const { outputDirectory } = require('./gallery');
+const { createGuard, confinePath, confineArguments } = require('./studio-guard');
 
 const WEB_DIR = path.join(__dirname, '..', 'web');
 const DEFAULT_PORT = 4780;
@@ -31,7 +32,6 @@ const json = (res, status, body) => {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(data),
     'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': '*',
   });
   res.end(data);
 };
@@ -63,7 +63,7 @@ function readBody(req, limitBytes = 2 * 1024 * 1024) {
 async function api(req, res, url) {
   const route = url.pathname;
   if (route === '/api/health' && req.method === 'GET') {
-    return json(res, 200, { ok: true, name: 'Galaxie Studio', version: '1.0.0' });
+    return json(res, 200, { ok: true, name: 'Galaxie Studio', version: require('../package.json').version });
   }
 
   if (route === '/api/options' && req.method === 'GET') {
@@ -87,7 +87,7 @@ async function api(req, res, url) {
     const args = body.arguments && typeof body.arguments === 'object' && !Array.isArray(body.arguments)
       ? body.arguments
       : {};
-    const res2 = await callTool(tool, args);
+    const res2 = await callTool(tool, confineArguments(args, outputDirectory()));
     return json(res, res2.isError ? 400 : 200, res2);
   }
 
@@ -101,7 +101,7 @@ async function api(req, res, url) {
 
   if (route === '/api/outputs' && req.method === 'POST') {
     const body = await readBody(req);
-    const result = await callTool('manage_outputs', body);
+    const result = await callTool('manage_outputs', confineArguments(body, outputDirectory()));
     return json(res, result.isError ? 400 : 200, result);
   }
 
@@ -113,14 +113,14 @@ function image(req, res, url) {
     res.writeHead(405).end();
     return;
   }
-  const requested = decodeURIComponent(url.pathname.slice('/image/'.length));
-  const base = path.resolve(outputDirectory());
-  const target = path.resolve(base, requested);
-  // Interdit toute sortie du dossier output/
-  if (target !== base && !target.startsWith(base + path.sep)) {
-    res.writeHead(403).end('Accès refusé');
+  let requested;
+  try {
+    requested = decodeURIComponent(url.pathname.slice('/image/'.length));
+  } catch {
+    res.writeHead(400).end('Adresse invalide');
     return;
   }
+  const target = confinePath(requested, outputDirectory());
   if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
     res.writeHead(404).end('Image introuvable');
     return;
@@ -132,7 +132,8 @@ function image(req, res, url) {
     'Cache-Control': 'no-store',
   });
   if (req.method === 'HEAD') return res.end();
-  fs.createReadStream(target).pipe(res);
+  // Un fichier disparu entre-temps ne doit pas arrêter le studio.
+  fs.createReadStream(target).on('error', () => res.destroy()).pipe(res);
 }
 
 function staticFile(res, url) {
@@ -150,27 +151,36 @@ function staticFile(res, url) {
     'Content-Type': MIME[path.extname(target)] || 'application/octet-stream',
     'Cache-Control': 'no-store',
   });
-  fs.createReadStream(target).pipe(res);
+  // Un fichier disparu entre-temps ne doit pas arrêter le studio.
+  fs.createReadStream(target).on('error', () => res.destroy()).pipe(res);
 }
 
-function createServer() {
+function createServer({ host = DEFAULT_HOST, token } = {}) {
+  const guard = createGuard({ host, token });
   return http.createServer((req, res) => {
-    const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    let url;
+    try {
+      // Base fixe : l’en-tête Host vient du client et peut lui aussi être mal formé.
+      url = new URL(req.url || '/', 'http://127.0.0.1');
+    } catch {
+      return json(res, 400, { error: 'Adresse invalide.' });
+    }
     (async () => {
       try {
+        guard(req, res, url.pathname);
         if (url.pathname.startsWith('/api/')) return await api(req, res, url);
         if (url.pathname.startsWith('/image/')) return image(req, res, url);
         return staticFile(res, url);
       } catch (error) {
-        if (!res.headersSent) return json(res, 500, { error: error.message });
+        if (!res.headersSent) return json(res, error.status || 500, { error: error.message });
         res.end();
       }
     })();
   });
 }
 
-async function startStudio({ port = DEFAULT_PORT, host = DEFAULT_HOST, open = false } = {}) {
-  const server = createServer();
+async function startStudio({ port = DEFAULT_PORT, host = DEFAULT_HOST, open = false, token } = {}) {
+  const server = createServer({ host, token });
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, host, resolve);
